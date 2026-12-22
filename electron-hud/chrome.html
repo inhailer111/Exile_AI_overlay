@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Exile AI HUD</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #0b0d12;
+      color: #ece7dc;
+      font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+      overflow: hidden;
+      height: 100%;
+    }
+    .chrome {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid rgba(212, 175, 106, 0.45);
+      border-bottom: none;
+      background: #0b0d12;
+      height: 100%;
+    }
+    .titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 32px;
+      padding: 0 6px 0 10px;
+      background: linear-gradient(180deg, #171b26, #10131b);
+      border-bottom: 1px solid rgba(212, 175, 106, 0.22);
+      -webkit-app-region: drag;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: #f0cf8b;
+    }
+    .brand-tag {
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: #68c48d;
+      background: rgba(104, 196, 141, 0.14);
+      border: 1px solid rgba(104, 196, 141, 0.35);
+      border-radius: 999px;
+      padding: 1px 6px;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      -webkit-app-region: no-drag;
+    }
+    .btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: #d4af6a;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      height: 22px;
+      border-radius: 4px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .btn:hover {
+      background: rgba(212, 175, 106, 0.18);
+      border-color: rgba(212, 175, 106, 0.35);
+      color: #f5db9e;
+    }
+    .btn.muted { color: #7e7a72; }
+    .tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 32px;
+      padding: 0 6px;
+      background: #10131b;
+      border-bottom: 1px solid rgba(212, 175, 106, 0.25);
+      gap: 4px;
+    }
+    .tab-group {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .tab {
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: #9b968c;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      height: 31px;
+      cursor: pointer;
+    }
+    .tab:hover { color: #ece7dc; }
+    .tab.active {
+      color: #f0cf8b;
+      border-bottom-color: #d4af6a;
+      background: rgba(212, 175, 106, 0.08);
+    }
+    .trade-tools {
+      display: none;
+      align-items: center;
+      gap: 3px;
+    }
+    .trade-tools.visible { display: flex; }
+    .pill-btn {
+      border: 1px solid rgba(212, 175, 106, 0.25);
+      background: rgba(212, 175, 106, 0.1);
+      color: #f0cf8b;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .pill-btn:hover { background: rgba(212, 175, 106, 0.24); }
+  </style>
+</head>
+<body>
+  <div class="chrome">
+    <div class="titlebar">
+      <div class="brand">
+        <span>◈ EXILE AI HUD</span>
+        <span class="brand-tag">Chromium</span>
+      </div>
+      <div class="controls">
+        <button class="btn" id="pobBtn" title="Launch Hardware-Tuned Local Path of Building">📊 PoB</button>
+        <button class="btn" id="popChatBtn" title="Pop / Hide Antigravity Chat (F10)">💬 Chat</button>
+        <button class="btn" id="reloadBtn" title="Reload active tab">↻</button>
+        <button class="btn" id="pinBtn" title="Toggle Always on Top">📌</button>
+        <button class="btn" id="collapseBtn" title="Collapse / Expand">—</button>
+        <button class="btn" id="hideBtn" title="Close Overlay & Pause Listener (use F9 or Super+X to hide)">✕</button>
+      </div>
+    </div>
+    <div class="tabs" id="tabBar">
+      <div class="tab-group">
+        <button class="tab active" data-tab="exile">◈ Exile AI</button>
+        <button class="tab" data-tab="trade">⚖ PoE Trade</button>
+      </div>
+      <div class="trade-tools" id="tradeTools">
+        <button class="pill-btn" id="backBtn" title="Back">←</button>
+        <button class="pill-btn" id="poe1Btn">PoE 1</button>
+        <button class="pill-btn" id="poe2Btn">PoE 2</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    const tabs = document.querySelectorAll(".tab");
+    const tradeTools = document.getElementById("tradeTools");
+    const tabBar = document.getElementById("tabBar");
+    const pinBtn = document.getElementById("pinBtn");
+    const collapseBtn = document.getElementById("collapseBtn");
+
+    tabs.forEach((btn) => {
+      btn.addEventListener("click", () => window.hudChrome.switchTab(btn.dataset.tab));
+    });
+    document.getElementById("pobBtn").addEventListener("click", () => window.hudChrome.launchPoB());
+    document.getElementById("popChatBtn").addEventListener("click", () => window.hudChrome.popChat());
+    document.getElementById("reloadBtn").addEventListener("click", () => window.hudChrome.reload());
+    document.getElementById("backBtn").addEventListener("click", () => window.hudChrome.goBack());
+    document.getElementById("poe1Btn").addEventListener("click", () => window.hudChrome.openTrade("poe1"));
+    document.getElementById("poe2Btn").addEventListener("click", () => window.hudChrome.openTrade("poe2"));
+    pinBtn.addEventListener("click", () => window.hudChrome.togglePin());
+    collapseBtn.addEventListener("click", () => window.hudChrome.toggleCollapse());
+    document.getElementById("hideBtn").addEventListener("click", () => window.hudChrome.quit());
+
+    window.hudChrome.onState((st) => {
+      tabs.forEach((b) => b.classList.toggle("active", b.dataset.tab === st.activeTab));
+      tradeTools.classList.toggle("visible", st.activeTab === "trade");
+      tabBar.style.display = st.collapsed ? "none" : "flex";
+      pinBtn.textContent = st.pinned ? "📌" : "○";
+      pinBtn.classList.toggle("muted", !st.pinned);
+      collapseBtn.textContent = st.collapsed ? "▢" : "—";
+    });
+  </script>
+</body>
+</html>

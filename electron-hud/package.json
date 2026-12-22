@@ -1,0 +1,13 @@
+{
+  "name": "exile-ai-hud",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Fast Chromium/Electron floating HUD overlay for Exile AI (Path of Exile 1 & 2)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "electron": "^35.0.0"
+  }
+}

@@ -1,0 +1,15 @@
+# Local config, secrets, runtime data & caches
+config.json
+data/
+.venv/
+electron-hud/node_modules/
+__pycache__/
+*.pyc
+*.log
+.DS_Store
+
+# Personal build notes, guides, progression & local desktop shortcut (auto-generated on first run)
+notes.md
+build_path.json
+fross_trickster_build_guide.md
+*.desktop

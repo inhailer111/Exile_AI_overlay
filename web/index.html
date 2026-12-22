@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Exile AI Overlay</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top HUD Bar -->
+    <header class="hud-header" id="hudHeader">
+      <div class="brand-group">
+        <span class="brand-orb" title="Server connected" id="statusDot"></span>
+        <span class="brand-title">EXILE AI</span>
+        <div class="game-switch" role="group" aria-label="Game version">
+          <button type="button" class="game-btn active" data-game="poe2">PoE 2</button>
+          <button type="button" class="game-btn" data-game="poe1">PoE 1</button>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <select id="leagueSelect" class="league-select" title="Active League">
+          <option value="Standard">Standard</option>
+        </select>
+        <button type="button" id="compactBtn" class="icon-btn" title="Toggle Compact Steam HUD">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+            <line x1="4" y1="9" x2="20" y2="9"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Primary Tab Nav -->
+    <nav class="tab-bar" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="chat" role="tab">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span>Chat</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="pob" role="tab">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+          <path d="M2 17l10 5 10-5"></path>
+          <path d="M2 12l10 5 10-5"></path>
+        </svg>
+        <span>PoB</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="build" role="tab">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+        </svg>
+        <span>Path</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="trade" role="tab">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <span>Trade</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="setup" role="tab">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span>Setup</span>
+      </button>
+    </nav>
+
+    <!-- ===================== TAB 1: AI CHAT ===================== -->
+    <section id="tab-chat" class="tab-panel active">
+      <div class="chat-mode-bar">
+        <div class="mode-pills" role="group" aria-label="Chat backend">
+          <button type="button" class="mode-pill active" id="modeMirrorBtn" data-mode="mirror">This Chat (Live)</button>
+          <button type="button" class="mode-pill" id="modeGeminiBtn" data-mode="gemini">Standalone AI</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span id="agBridgeStatus" class="bridge-pill offline" title="Direct overlay-to-Antigravity inbox status">○ Standby</span>
+          <button type="button" id="popAntigravityBtn" class="mini-btn gold" title="Pop up Antigravity chat over GeForce Now">Pop Chat ↗</button>
+        </div>
+      </div>
+
+      <div class="session-bar hidden" id="sessionBar">
+        <select id="sessionSelect" class="session-select" title="Chat session"></select>
+        <button type="button" id="newSessionBtn" class="mini-btn" title="New chat">+ New</button>
+        <button type="button" id="clearSessionBtn" class="mini-btn ghost" title="Clear messages">Clear</button>
+      </div>
+
+      <div id="apiKeyBanner" class="notice-banner hidden">
+        <span>Standalone AI needs a free <strong>Gemini API key</strong> in Setup — or stay on <strong>This Chat (Live)</strong> for zero API keys.</span>
+        <button type="button" id="goSetupBtn" class="mini-btn gold">Open Setup</button>
+      </div>
+
+      <div id="chatMessages" class="chat-messages">
+        <!-- Populated dynamically -->
+      </div>
+
+      <!-- Pending attachments (clipboard PoE item or GFN screenshot) -->
+      <div id="pendingAttachment" class="pending-attachment hidden"></div>
+
+      <div class="quick-chips" id="quickChips">
+        <button type="button" class="chip" data-prompt="Check my latest PoB Redux build and tell me if my Build Path aligns">Check Local PoB</button>
+        <button type="button" class="chip" data-prompt="Search Covens Instant Buyout trade for my next upgrade">Quick Trade</button>
+        <button type="button" class="chip" data-prompt="Update my PoB Redux build and show me what changed">Edit PoB Build</button>
+      </div>
+
+      <form id="chatForm" class="chat-composer">
+        <label class="attach-btn" title="Attach item screenshot (or Ctrl+V image)">
+          <input type="file" id="imageInput" accept="image/*" hidden />
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+            <circle cx="8.5" cy="8.5" r="1.5"></circle>
+            <polyline points="21 15 16 10 5 21"></polyline>
+          </svg>
+        </label>
+        <textarea
+          id="chatInput"
+          rows="1"
+          placeholder="Ask Exile AI, search trade, or Ctrl+V an item / GFN screenshot..."
+        ></textarea>
+        <button type="submit" id="sendBtn" class="send-btn" title="Send (Enter)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2">
+            <line x1="22" y1="2" x2="11" y2="13"></line>
+            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+          </svg>
+        </button>
+      </form>
+    </section>
+
+    <!-- ===================== TAB 2: LOCAL POB REDUX (TREE / GEAR / GEMS / CHANGES) ===================== -->
+    <section id="tab-pob" class="tab-panel">
+      <div class="scroll-pane">
+        <div class="card form-grid">
+          <div class="card-head">
+            <span>Local PoB Redux</span>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button type="button" id="pobRefreshBtn" class="mini-btn" title="Refresh PoB build">↻</button>
+              <button type="button" id="pobOpenBtn" class="mini-btn gold">Open PoB ↗</button>
+            </div>
+          </div>
+          <div class="field">
+            <select id="pobBuildSelect" title="Saved PoB Redux builds">
+              <option value="">No saved .xml builds yet — import MrBoxie &amp; Save in PoB Redux</option>
+            </select>
+          </div>
+          <div id="pobStatsGrid" class="pob-stats-grid"></div>
+        </div>
+
+        <!-- PoB Sub-view Switcher -->
+        <div class="pob-subtabs" role="tablist">
+          <button type="button" class="pob-subtab active" data-pobtab="tree">Tree</button>
+          <button type="button" class="pob-subtab" data-pobtab="gear">Gear</button>
+          <button type="button" class="pob-subtab" data-pobtab="gems">Gems &amp; Links</button>
+          <button type="button" class="pob-subtab" data-pobtab="changes">AI Changes</button>
+        </div>
+
+        <!-- Sub-view 1: Interactive 2D Passive Tree Canvas (0% WebGL!) -->
+        <div id="pobview-tree" class="pob-subview active">
+          <div class="card" style="padding:8px;gap:6px;">
+            <div class="tree-toolbar">
+              <div class="tree-legend">
+                <span class="leg-item"><i class="leg-dot alloc"></i>Allocated</span>
+                <span class="leg-item"><i class="leg-dot added"></i>AI Added</span>
+                <span class="leg-item"><i class="leg-dot removed"></i>AI Removed</span>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <button type="button" id="treeFitBtn" class="mini-btn gold">Fit Mine</button>
+                <button type="button" id="treeFullBtn" class="mini-btn">Full</button>
+              </div>
+            </div>
+            <div class="tree-canvas-wrap" id="treeCanvasWrap">
+              <canvas id="pobTreeCanvas" width="520" height="360"></canvas>
+              <div id="treeNodeTooltip" class="tree-tooltip hidden"></div>
+            </div>
+            <div class="hint" id="treeStatusHint">Drag to pan · Scroll to zoom · Hover any node for stats</div>
+          </div>
+        </div>
+
+        <!-- Sub-view 2: Equipped Gear with Expandable Full Mod Tooltips -->
+        <div id="pobview-gear" class="pob-subview">
+          <div id="pobGearList" class="pob-gear-list">
+            <div class="card"><span class="muted">Save your build in PoB Redux (Ctrl+S) to view equipped gear &amp; mods here.</span></div>
+          </div>
+        </div>
+
+        <!-- Sub-view 3: Skill Gems & Colored Socket Links -->
+        <div id="pobview-gems" class="pob-subview">
+          <div id="pobGemsList" class="pob-gems-list">
+            <div class="card"><span class="muted">Save your build in PoB Redux (Ctrl+S) to view linked skill gems here.</span></div>
+          </div>
+        </div>
+
+        <!-- Sub-view 4: What Exile AI Changed & Where -->
+        <div id="pobview-changes" class="pob-subview">
+          <div class="card form-grid">
+            <div class="card-head">
+              <span>What Exile AI Changed &amp; Where</span>
+              <span class="muted">Auto-backed up</span>
+            </div>
+            <div id="pobChangelogList" class="pob-changelog-list">
+              <span class="muted">No AI edits logged yet — ask me to test or edit your PoB Redux build!</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== TAB 3: CURRENT BUILD PATH ===================== -->
+    <section id="tab-build" class="tab-panel">
+      <div class="scroll-pane">
+        <div class="card form-grid">
+          <div class="card-head">
+            <span id="bpTitleDisplay">Current Build Path</span>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button type="button" id="bpViewPobBtn" class="mini-btn gold">View PoB</button>
+              <button type="button" id="bpOpenPobBtn" class="mini-btn">PoB Redux ↗</button>
+              <button type="button" id="bpEditMetaBtn" class="mini-btn">Edit</button>
+            </div>
+          </div>
+
+          <div class="bp-meta-summary" id="bpMetaSummary"></div>
+
+          <div class="bp-progress-wrap">
+            <div class="bp-progress-head">
+              <span id="bpProgressText" class="muted">0 / 0 completed</span>
+              <label class="chk-label" style="font-size:11px;">
+                <input type="checkbox" id="bpHideDoneChk" />
+                <span>Hide done</span>
+              </label>
+            </div>
+            <div class="bp-progress-track">
+              <div id="bpProgressFill" class="bp-progress-fill" style="width:0%"></div>
+            </div>
+          </div>
+
+          <form id="bpMetaForm" class="form-grid hidden">
+            <div class="field-row-2">
+              <div class="field">
+                <label for="bpNameInput">Build Name</label>
+                <input id="bpNameInput" type="text" placeholder="e.g. CI CoC FRoSS Trickster" />
+              </div>
+              <div class="field">
+                <label for="bpAscInput">Class / Ascendancy</label>
+                <input id="bpAscInput" type="text" placeholder="e.g. Lv. 88 Trickster" />
+              </div>
+            </div>
+            <div class="field-row-2">
+              <div class="field">
+                <label for="bpStageInput">Current Stage</label>
+                <input id="bpStageInput" type="text" placeholder="e.g. Stage 1 Midgame (Covens)" />
+              </div>
+              <div class="field">
+                <label for="bpPobInput">PoB Redux Build Name</label>
+                <input id="bpPobInput" type="text" placeholder="e.g. MrBoxie" />
+              </div>
+            </div>
+            <button type="submit" class="primary-btn full">Save Build Info</button>
+          </form>
+        </div>
+
+        <div id="bpStepsList" class="bp-steps-list"></div>
+
+        <form id="bpAddStepForm" class="card form-grid">
+          <div class="card-head">
+            <span>Add Build Path Step</span>
+            <span class="muted">Saved to <code>build_path.json</code></span>
+          </div>
+          <div class="field-row-2">
+            <div class="field">
+              <label for="bpNewStage">Stage / Tag</label>
+              <input id="bpNewStage" type="text" placeholder="e.g. Act 5, Early Maps, Endgame" />
+            </div>
+            <div class="field">
+              <label for="bpNewTrade">Optional Trade Search Term</label>
+              <input id="bpNewTrade" type="text" placeholder="e.g. Cold Iron Point, Tabula Rasa" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="bpNewTitle">Step / Upgrade Goal</label>
+            <input id="bpNewTitle" type="text" required placeholder="e.g. Swap to Blade Blast 5-link + Lab 2 Ascendancy" />
+          </div>
+          <div class="field">
+            <label for="bpNewDetails">Details (gem links, passive priority, stats)</label>
+            <textarea id="bpNewDetails" rows="2" class="item-paste-box" placeholder="Optional notes, gem links, or target rolls..."></textarea>
+          </div>
+          <button type="submit" class="primary-btn full">+ Add to Build Path</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ===================== TAB 3: PRICE CHECK & TRADE ===================== -->
+    <section id="tab-trade" class="tab-panel">
+      <div class="scroll-pane">
+        <!-- Mode sub-switcher -->
+        <div class="subtab-row">
+          <button type="button" class="subtab-btn active" data-subtab="pricecheck">Item Price Check</button>
+          <button type="button" class="subtab-btn" data-subtab="manual">Manual Trade Search</button>
+        </div>
+
+        <!-- Subtab A: Clipboard Price Check -->
+        <div id="subtab-pricecheck" class="subtab-content active">
+          <div class="card">
+            <div class="card-head">
+              <span>Paste PoE Item (<code>Ctrl+C</code> in-game)</span>
+              <button type="button" id="readClipboardBtn" class="mini-btn gold">Read Clipboard</button>
+            </div>
+            <textarea
+              id="itemPasteInput"
+              class="item-paste-box"
+              rows="4"
+              placeholder="Hover an item in PoE 1/2, press Ctrl+C, then click Read Clipboard or Ctrl+V here..."
+            ></textarea>
+            <div class="row-actions">
+              <button type="button" id="parseItemBtn" class="primary-btn">Parse Mods</button>
+              <button type="button" id="askAiItemBtn" class="secondary-btn">Ask AI About Item</button>
+            </div>
+          </div>
+
+          <div id="parsedItemCard" class="card hidden">
+            <div id="parsedItemHeader" class="poe-item-header"></div>
+            <div class="filter-toggles">
+              <label class="chk-label">
+                <input type="checkbox" id="useBaseTypeChk" checked />
+                <span>Match base type</span>
+              </label>
+              <label class="chk-label">
+                <input type="checkbox" id="pcOnlineOnlyChk" checked />
+                <span>Online only</span>
+              </label>
+            </div>
+            <div id="parsedModsList" class="mods-list"></div>
+            <div class="row-actions">
+              <button type="button" id="runPriceCheckBtn" class="primary-btn full">Search Live Trade</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subtab B: Manual Trade Search -->
+        <div id="subtab-manual" class="subtab-content">
+          <form id="manualTradeForm" class="card form-grid">
+            <div class="field">
+              <label for="mTerm">Item Name / Base Type</label>
+              <input id="mTerm" type="text" placeholder="e.g. Headhunter, Ingenuity, Siphoning Wand" />
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="mRarity">Rarity</label>
+                <select id="mRarity">
+                  <option value="">Any</option>
+                  <option value="unique">Unique</option>
+                  <option value="rare">Rare</option>
+                  <option value="magic">Magic</option>
+                  <option value="nonunique">Non-Unique</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="mMaxPrice">Max Price</label>
+                <input id="mMaxPrice" type="number" step="any" min="0" placeholder="e.g. 5" />
+              </div>
+              <div class="field">
+                <label for="mCurrency">Currency</label>
+                <select id="mCurrency">
+                  <option value="">Any</option>
+                  <option value="exalted">Exalted</option>
+                  <option value="divine">Divine</option>
+                  <option value="chaos">Chaos</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="statSearchInput">Add Mod Filter (auto-lookup official stat IDs)</label>
+              <div class="stat-search-wrap">
+                <input id="statSearchInput" type="text" placeholder="Type a mod, e.g. maximum life, cast speed, chaos resistance" autocomplete="off" />
+                <div id="statSuggestions" class="stat-suggestions hidden"></div>
+              </div>
+              <div id="activeStatFilters" class="active-stat-filters"></div>
+            </div>
+
+            <label class="chk-label">
+              <input type="checkbox" id="mOnlineOnly" checked />
+              <span>Online listings only</span>
+            </label>
+
+            <button type="submit" class="primary-btn full">Run Live Trade Search</button>
+          </form>
+        </div>
+
+        <!-- Live Trade Results Container -->
+        <div id="tradeResultsArea" class="trade-results-area"></div>
+      </div>
+    </section>
+
+    <!-- ===================== TAB 3: SETUP & NOTES ===================== -->
+    <section id="tab-setup" class="tab-panel">
+      <div class="scroll-pane">
+        <form id="hotkeyForm" class="card form-grid">
+          <div class="card-head">
+            <span>Global Hotkeys</span>
+            <span class="muted">Applies instantly (no restart)</span>
+          </div>
+          <p class="hint">Click <strong>Record</strong> and press any key or combo (e.g. <code>F8</code>, <code>F6</code>, <code>Alt+Q</code>, <code>Ctrl+Shift+D</code>). Press <code>Esc</code> to cancel.</p>
+
+          <div class="field">
+            <label for="hotkeyPricecheckInput">GFN Tooltip Price Check</label>
+            <div class="inline-field">
+              <input id="hotkeyPricecheckInput" type="text" value="F8" placeholder="e.g. F8, F6, Alt+Q" autocomplete="off" />
+              <button type="button" class="mini-btn gold hotkey-rec-btn" data-target="hotkeyPricecheckInput">Record</button>
+            </div>
+          </div>
+
+          <div class="field-row-2">
+            <div class="field">
+              <label for="hotkeyHudInput">Toggle HUD</label>
+              <div class="inline-field">
+                <input id="hotkeyHudInput" type="text" value="F9" placeholder="e.g. F9" autocomplete="off" />
+                <button type="button" class="mini-btn hotkey-rec-btn" data-target="hotkeyHudInput">Record</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="hotkeyChatInput">Pop Chat Window</label>
+              <div class="inline-field">
+                <input id="hotkeyChatInput" type="text" value="F10" placeholder="e.g. F10" autocomplete="off" />
+                <button type="button" class="mini-btn hotkey-rec-btn" data-target="hotkeyChatInput">Record</button>
+              </div>
+            </div>
+          </div>
+
+          <button type="submit" class="primary-btn full">Apply Hotkeys</button>
+          <div id="hotkeyToast" class="toast hidden"></div>
+        </form>
+
+        <form id="settingsForm" class="card form-grid">
+          <div class="card-head">
+            <span>AI &amp; Trade Credentials</span>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="gold-link">Get Free Gemini Key ↗</a>
+          </div>
+
+          <div class="field">
+            <label for="apiKeyInput">Gemini API Key <span id="apiKeyStatus" class="muted"></span></label>
+            <input id="apiKeyInput" type="password" placeholder="AIza... (leave blank to keep saved key)" autocomplete="off" />
+          </div>
+
+          <div class="field">
+            <label for="engineSelect">Overlay AI Agent Engine</label>
+            <select id="engineSelect">
+              <option value="gemini_rest">Built-in Agent (PoB Redux + Trade + Vision, zero install)</option>
+              <option value="antigravity_sdk">Embedded Antigravity SDK Agent (requires pip install google-antigravity)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="modelSelect">Gemini Model</label>
+            <div class="inline-field">
+              <select id="modelSelect">
+                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+              </select>
+              <button type="button" id="refreshModelsBtn" class="mini-btn">Load Models</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="poesessidInput">POESESSID Cookie <span class="muted">(optional — improves PoE trade rate limits)</span></label>
+            <input id="poesessidInput" type="password" placeholder="Optional — only needed if GGG returns 403/429" autocomplete="off" />
+          </div>
+
+          <div class="field">
+            <label for="opacityRange">Overlay Opacity: <strong id="opacityValue">92%</strong></label>
+            <input id="opacityRange" type="range" min="40" max="100" value="92" />
+          </div>
+
+          <button type="submit" class="primary-btn full">Save Settings</button>
+          <div id="settingsToast" class="toast hidden"></div>
+        </form>
+
+        <div class="card form-grid">
+          <div class="card-head">
+            <span>Build &amp; Play Notes (<code>notes.md</code>)</span>
+            <button type="button" id="saveNotesBtn" class="mini-btn gold">Save Notes</button>
+          </div>
+          <p class="hint">Exile AI automatically reads these notes for context (your build, resistances needed, crafting targets).</p>
+          <textarea id="notesInput" rows="7" class="notes-box"></textarea>
+        </div>
+
+        <div class="card guide-card">
+          <div class="card-head">
+            <span>Overlay Quick Guide</span>
+          </div>
+          <ul class="guide-list">
+            <li><strong>Steam Overlay:</strong> Press <code>Shift+Tab</code> in-game → open Steam's Web Browser → go to <code>http://127.0.0.1:8765</code> → click the <strong>Pin</strong> icon and adjust Steam's opacity slider.</li>
+            <li><strong>GeForce Now (Zorin OS):</strong> Run <code>./launch-gfn-overlay.sh</code> for a floating always-on-top HUD. Bind <code>scripts/toggle-overlay.sh</code> to a Zorin shortcut (e.g. <code>Alt+X</code>) to show/hide anytime.</li>
+            <li><strong>GFN Instant Tooltip Capture:</strong> Hover an item in GeForce Now and press your Price Check hotkey (default <code>F8</code>, customizable above) to snap the tooltip and run a live Covens price check!</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="globalToast" class="global-toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
