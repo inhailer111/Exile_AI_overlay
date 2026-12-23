@@ -714,11 +714,35 @@ def build_craft_guide(
         ]
         est_note = f"1 div = {rates['divine']:.0f}c"
 
+    # Compute suggested listing price bands from live Covens market price
+    list_pricing: dict[str, Any] = {}
+    if chaos is not None and chaos > 0:
+        div_c = max(1.0, rates["divine"])
+
+        def _fmt_price(c_val: float) -> str:
+            if c_val >= div_c * 0.85:
+                return f"{round(c_val / div_c, 2)} div (~{int(round(c_val))}c)"
+            if c_val >= 10:
+                return f"{int(round(c_val))}c"
+            return f"{round(c_val, 1)}c"
+
+        fast_c = max(1.0, chaos * 0.94)
+        mkt_c = chaos
+        prem_c = chaos * 1.15
+        max_craft_c = max(1.0, chaos * 0.65)
+        list_pricing = {
+            "fast_sell": _fmt_price(fast_c),
+            "market": _fmt_price(mkt_c),
+            "premium": _fmt_price(prem_c),
+            "max_craft_cost": _fmt_price(max_craft_c),
+        }
+
     return {
         "ok": True,
         "name": name,
         "category": category,
         "method": method,
+        "list_pricing": list_pricing,
         "steps": steps,
         "tips": tips,
         "est_note": est_note,

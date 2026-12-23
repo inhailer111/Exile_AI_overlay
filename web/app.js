@@ -2043,9 +2043,19 @@
                   league,
                 },
               });
+              const lp = g.list_pricing || {};
+              const priceHtml = lp.market
+                ? `<div class="radar-list-price">
+                    <span>💰 <strong>Fast Sell:</strong> ${escapeHtml(lp.fast_sell)}</span>
+                    <span>· <strong>Market:</strong> ${escapeHtml(lp.market)}</span>
+                    <span>· <strong>High Roll / Bulk:</strong> ${escapeHtml(lp.premium)}</span>
+                    <span class="muted">(Aim craft cost ≤ ${escapeHtml(lp.max_craft_cost)})</span>
+                  </div>`
+                : "";
               guideOut.innerHTML = `
                 <div class="radar-guide-box">
                   <div class="radar-guide-head">🛠 ${escapeHtml(g.method || "Craft / Flip Guide")}</div>
+                  ${priceHtml}
                   ${(g.steps || []).map((s) => `<div class="radar-guide-step">${escapeHtml(s)}</div>`).join("")}
                   ${(g.tips || []).map((t) => `<div class="radar-guide-tip">💡 ${escapeHtml(t)}</div>`).join("")}
                   ${g.est_note ? `<div class="muted" style="font-size:10.5px;">${escapeHtml(g.est_note)}</div>` : ""}
