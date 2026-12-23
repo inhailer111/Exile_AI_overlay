@@ -2010,14 +2010,56 @@
             <div class="radar-details">${escapeHtml(it.details || "")}</div>
             <div class="radar-actions">
               <button type="button" class="mini-btn gold r-turn-btn">⚡ Turnover</button>
+              <button type="button" class="mini-btn r-guide-btn">🛠 Craft Guide</button>
               <button type="button" class="mini-btn r-trade-btn">⚖ Trade</button>
               <button type="button" class="mini-btn ghost r-ai-btn">🤖 Ask AI</button>
             </div>
             <div class="r-turn-out hidden"></div>
+            <div class="r-guide-out hidden"></div>
           `;
 
           const searchTerm = it.base_type && it.category === "Hot Cluster Base" ? it.base_type : it.name;
           const turnOut = card.querySelector(".r-turn-out");
+          const guideOut = card.querySelector(".r-guide-out");
+
+          card.querySelector(".r-guide-btn").addEventListener("click", async (ev) => {
+            const btn = ev.currentTarget;
+            if (!guideOut.classList.contains("hidden") && guideOut.innerHTML) {
+              guideOut.classList.add("hidden");
+              return;
+            }
+            btn.disabled = true;
+            btn.textContent = "Loading...";
+            try {
+              const g = await api("/api/radar/guide", {
+                method: "POST",
+                body: {
+                  name: it.name,
+                  category: it.category || "",
+                  base_type: it.base_type || "",
+                  variant: it.variant || "",
+                  details: it.details || "",
+                  chaos: it.chaos,
+                  league,
+                },
+              });
+              guideOut.innerHTML = `
+                <div class="radar-guide-box">
+                  <div class="radar-guide-head">🛠 ${escapeHtml(g.method || "Craft / Flip Guide")}</div>
+                  ${(g.steps || []).map((s) => `<div class="radar-guide-step">${escapeHtml(s)}</div>`).join("")}
+                  ${(g.tips || []).map((t) => `<div class="radar-guide-tip">💡 ${escapeHtml(t)}</div>`).join("")}
+                  ${g.est_note ? `<div class="muted" style="font-size:10.5px;">${escapeHtml(g.est_note)}</div>` : ""}
+                </div>
+              `;
+              guideOut.classList.remove("hidden");
+            } catch (err) {
+              guideOut.innerHTML = `<div class="toast error">${escapeHtml(err.message)}</div>`;
+              guideOut.classList.remove("hidden");
+            } finally {
+              btn.disabled = false;
+              btn.textContent = "🛠 Craft Guide";
+            }
+          });
           card.querySelector(".r-turn-btn").addEventListener("click", async (ev) => {
             const btn = ev.currentTarget;
             btn.disabled = true;

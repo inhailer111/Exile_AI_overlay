@@ -1537,6 +1537,31 @@ body {
   flex-direction: column;
   gap: 4px;
 }
+.radar-guide-box {
+  margin-top: 4px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: rgba(16, 20, 30, 0.9);
+  border: 1px solid rgba(104, 196, 141, 0.35);
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.radar-guide-head {
+  font-weight: 700;
+  color: #68c48d;
+  font-size: 11.5px;
+}
+.radar-guide-step {
+  color: #e2ddd2;
+  line-height: 1.35;
+}
+.radar-guide-tip {
+  color: #d4af6a;
+  font-size: 11px;
+  line-height: 1.3;
+}
 
 .hidden {
   display: none !important;

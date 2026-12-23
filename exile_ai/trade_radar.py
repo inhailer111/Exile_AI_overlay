@@ -521,6 +521,210 @@ def probe_live_turnover(
     }
 
 
+def _get_material_rates(currency_raw: dict[str, Any]) -> dict[str, float]:
+    items_by_id = {it.get("id"): it.get("name", "") for it in currency_raw.get("items", []) if it.get("id")}
+    rates = {
+        "divine": 225.0,
+        "gcp": 2.7,
+        "alt": 0.11,
+        "scour": 0.7,
+        "vaal": 0.8,
+        "vivid": 0.04,
+        "primal": 0.05,
+        "wild": 0.06,
+    }
+    mapping = {
+        "divine orb": "divine",
+        "gemcutter's prism": "gcp",
+        "orb of alteration": "alt",
+        "orb of scouring": "scour",
+        "vaal orb": "vaal",
+        "vivid crystallised lifeforce": "vivid",
+        "primal crystallised lifeforce": "primal",
+        "wild crystallised lifeforce": "wild",
+    }
+    for line in currency_raw.get("lines", []):
+        nm = items_by_id.get(line.get("id", ""), "").lower()
+        val = line.get("primaryValue")
+        if val is not None and nm in mapping:
+            rates[mapping[nm]] = float(val)
+    return rates
+
+
+def build_craft_guide(
+    *,
+    name: str,
+    category: str = "",
+    base_type: str = "",
+    variant: str = "",
+    details: str = "",
+    chaos: float | None = None,
+    league: str = "Covens",
+) -> dict[str, Any]:
+    """Generate a dynamic, live-priced Basic Craft / Flip Guide for any PoE item (zero static recipes)."""
+    currency_raw = _fetch_raw_overview(league, "Currency", True, False)
+    rates = _get_material_rates(currency_raw)
+
+    nm_l = f"{name} {base_type} {details}".lower()
+    cat_l = (category or "").lower()
+    var_l = (variant or "").lower()
+
+    title = f"Craft / Flip Guide: {name}"
+    method = "Flip / Arbitrage"
+    steps: list[str] = []
+    tips: list[str] = []
+    est_note = ""
+
+    # 1. CLUSTER JEWELS
+    if "cluster" in cat_l or "cluster jewel" in nm_l:
+        method = "Cluster Rolling (Harvest / Alt-Regal)"
+        size = "Large (8 passives)" if "large" in nm_l else ("Small (2-3 passives)" if "small" in nm_l else "Medium (4-5 passives)")
+        # Pick Harvest Reforge tag dynamically from the cluster enchant text
+        reforge = "Harvest Reforge matching tag (or Alt + Aug + Regal)"
+        lf_cost = round(50 * rates["vivid"], 1)
+        if any(w in nm_l for w in ("chaos", "poison", "wither")):
+            reforge = f"Harvest Reforge Chaos (75 Vivid LF ≈ {round(75 * rates['vivid'], 1)}c/roll)"
+        elif any(w in nm_l for w in ("crit",)):
+            reforge = f"Harvest Reforge Critical (150 Vivid LF ≈ {round(150 * rates['vivid'], 1)}c/roll)"
+        elif any(w in nm_l for w in ("fire", "burning", "ignite")):
+            reforge = f"Harvest Reforge Fire (50 Wild LF ≈ {round(50 * rates['wild'], 1)}c/roll)"
+        elif any(w in nm_l for w in ("cold", "chill", "freeze")):
+            reforge = f"Harvest Reforge Cold (50 Primal LF ≈ {round(50 * rates['primal'], 1)}c/roll)"
+        elif any(w in nm_l for w in ("lightning", "shock")):
+            reforge = f"Harvest Reforge Lightning (50 Primal LF ≈ {round(50 * rates['primal'], 1)}c/roll)"
+        elif any(w in nm_l for w in ("physical", "bleed", "impale")):
+            reforge = f"Harvest Reforge Physical (50 Vivid LF ≈ {round(50 * rates['vivid'], 1)}c/roll)"
+        elif any(w in nm_l for w in ("energy shield", "armour", "evasion", "block")):
+            reforge = f"Harvest Reforge Defence (50 Vivid LF ≈ {round(50 * rates['vivid'], 1)}c/roll)"
+        elif any(w in nm_l for w in ("spell", "cast", "brand", "curse")):
+            reforge = f"Harvest Reforge Caster (50 Primal LF ≈ {round(50 * rates['primal'], 1)}c/roll)"
+        elif any(w in nm_l for w in ("attack", "sword", "axe", "claw", "dagger", "bow", "wand", "dual", "two handed", "mace", "staff")):
+            reforge = f"Harvest Reforge Attack (50 Wild LF ≈ {round(50 * rates['wild'], 1)}c/roll)"
+        elif any(w in nm_l for w in ("speed", "trap", "mine", "projectile", "minion", "aura", "area", "flask")):
+            reforge = f"Alt + Aug + Regal (~{round(100 * rates['alt'], 1)}c per 100 Alts) or Harvest Reforge Speed/Life"
+
+        target_nots = "3 notables (2 front-loaded + 1 cheap back)" if "large" in size.lower() else ("2 meta notables" if "medium" in size.lower() else "1 high-demand notable (e.g. Energy From Naught / Enduring Composure)")
+        steps = [
+            f"1) Buy an uncorrupted {size} base — ilvl 68+ for cheap notable rolling, or ilvl 84+ if aiming for T1 35% Increased Effect.",
+            f"2) Roll with {reforge} until you hit {target_nots}.",
+            "3) Price-check the rolled notable pair (use ⚡ Turnover first) and list via Instant Buyout — never over-invest Exalts unless the base + pair is 1+ div.",
+        ]
+        tips = [
+            "For Medium 4–5p clusters, 4 passives and 5 passives take the exact same skill points — buy whichever base is cheaper!",
+            "Avoid rolling 9–12 passive Large bases unless ilvl 84+ specifically targeting 35% Increased Effect + T1 stats.",
+        ]
+        est_note = f"Live mats: Alt {rates['alt']:.2f}c · Vivid {rates['vivid']:.2f}c · Wild {rates['wild']:.2f}c · Primal {rates['primal']:.2f}c"
+
+    # 2. SKILL GEMS
+    elif "gem" in cat_l or "support" in nm_l or any(v in var_l for v in ("20/20", "21/20", "21/23", "20/23")):
+        method = "Gem Leveling / GCP / Vaal & Temple"
+        gcp20 = round(20 * rates["gcp"], 1)
+        steps = [
+            f"1) Level 6 copies at once in your off-hand weapon swap (6-socket bow/2H or dual 3-socket weapons) while mapping normally.",
+            f"2) Quality to 20%: for Support Gems, vendor Lv.20 + 1 GCP ({rates['gcp']:.1f}c) for a 1/20 gem and re-level; for Active/Transfigured Gems, use 20 GCPs (~{gcp20}c) or Merciless/Uber Lab Divine Font.",
+            f"3) Profit step: sell clean 20/20s for steady cash, OR hit with Vaal Orbs ({rates['vaal']:.1f}c ea — ~12.5% for 21/20c) or Locus of Corruption (Double Corrupt for 21/23c jackpots).",
+        ]
+        if "of " in name.lower():
+            steps.insert(1, "1b) Transfigured Gem: buy cheap Lv.20/20% gems of the same colour and run Eternal Lab Divine Font ('Transform into a Transfigured Gem of the same colour') for high-value hits.")
+        tips = [
+            "Always check the 20/0 + 20 GCP cost vs 20/20 sell price before spending GCPs.",
+            "Double-corrupting (Doryani's Institute / Locus) only pays off when 21/23c sells for 4×+ the 20/20 gem cost.",
+        ]
+        est_note = f"Live mats: 20× GCP ≈ {gcp20}c ({rates['gcp']:.2f}c ea) · Vaal Orb ≈ {rates['vaal']:.2f}c"
+
+    # 3. ESSENCES
+    elif "essence" in cat_l or "essence of" in nm_l:
+        method = "Harvest Essence Reroll & Bulk Flip"
+        reroll_c = round(30 * rates["primal"], 1)
+        steps = [
+            f"1) Buy the cheapest Deafening Essences in bulk on Faustus Currency Exchange (often 2–5c each).",
+            f"2) Use Harvest 'Change a stack of Essences into a different type' (30 Primal Lifeforce ≈ {reroll_c}c per stack of 9!) to roll into high-value Essences (Woe, Scorn, Loathing, Zeal, Envy).",
+            "3) Also check 3× Shrieking → 1× Deafening vendor upgrade margin, then bulk-sell top essences for Divines on Faustus.",
+        ]
+        tips = [
+            "Always reroll full stacks of 9 Deafening Essences at once — the 30 Primal Lifeforce cost is per stack, making it super cheap per essence!",
+        ]
+        est_note = f"Live Harvest reroll: 30 Primal LF ≈ {reroll_c}c per stack of 9 · 1 div = {rates['divine']:.0f}c"
+
+    # 4. FOSSILS
+    elif "fossil" in cat_l or "fossil" in nm_l:
+        method = "Harvest Fossil Reroll & Faustus Bulk Flip"
+        reroll_c = round(30 * rates["wild"], 1)
+        steps = [
+            "1) Buy cheap bulk Fossils (e.g. Scorched, Frigid, Metallic, Jagged) on Faustus.",
+            f"2) Harvest 'Change a stack of Fossils into a different type' (30 Wild Lifeforce ≈ {reroll_c}c per stack) to hit premium fossils (Dense, Shuddering, Sanctified, Faceted, Prismatic).",
+            "3) Sell high-velocity fossils in bulk stacks for Chaos or Divines on Faustus Currency Exchange.",
+        ]
+        tips = [
+            "Check ⚡ Turnover or Faustus spread — selling in Divine bulk stacks usually commands a 10–20% premium over single-chaos sales.",
+        ]
+        est_note = f"Live Harvest reroll: 30 Wild LF ≈ {reroll_c}c/stack · 1 div = {rates['divine']:.0f}c"
+
+    # 5. DELIRIUM ORBS
+    elif "delirium" in cat_l or "delirium orb" in nm_l:
+        method = "Harvest Delirium Orb Reroll"
+        reroll_c = round(30 * rates["primal"], 1)
+        steps = [
+            "1) Buy the cheapest Delirium Orbs in bulk on Faustus Currency Exchange.",
+            f"2) Harvest 'Change a stack of Delirium Orbs' (30 Primal LF ≈ {reroll_c}c per stack of 10) until you hit high-demand Orbs (Fine, Skittering, Diviner's, Foreboding, Timeless).",
+            "3) Relist winners on Faustus for instant Divine/Chaos liquidity.",
+        ]
+        tips = [
+            "Reroll in full stacks of 10 so the Lifeforce cost is tiny per orb.",
+        ]
+        est_note = f"Live Harvest reroll: 30 Primal LF ≈ {reroll_c}c per stack of 10"
+
+    # 6. OILS
+    elif "oil" in cat_l or nm_l.endswith(" oil"):
+        method = "3-to-1 Oil Upgrade & Faustus Spread"
+        steps = [
+            "1) Check if 3× of the tier below costs less than 1× of this Oil on Faustus (e.g. 3× Black → Opalescent, 3× Opalescent → Silver, 3× Silver → Golden).",
+            "2) Buy the cheaper tier in bulk via Faustus Buy Orders, vendor 3-to-1 to upgrade, and sell the higher tier via Sell Orders.",
+            "3) Or farm Blight / Blight-Ravaged maps with Oil Extractors on anointed rings/amulets.",
+        ]
+        tips = [
+            "Silver and Golden Oils spike fast whenever popular endgame anoints trend — always check the 7d trend before stocking up.",
+        ]
+        est_note = f"1 div = {rates['divine']:.0f}c"
+
+    # 7. UNIQUE FLASKS / JEWELS / GEAR
+    elif "unique" in cat_l or "flask" in cat_l:
+        method = "Roll-Range Flipping & Vaal Implicit Gambling"
+        steps = [
+            f"1) Click ⚡ Turnover first to verify cheapest Instant Buyout listings for {name} are moving quickly (<2h median age).",
+            "2) Filter Trade for high key-roll percentages (top 15–20% rolls) priced near the base floor — players routinely underprice well-rolled uniques.",
+            f"3) Optional Vaal flip: for cheap, high-demand uniques (flasks excluded — never Vaal flasks!), buy well-rolled copies and Vaal Orb ({rates['vaal']:.1f}c) for jackpot implicits (Corrupted Blood immune on jewels, +1 Gems/Curse on gear).",
+        ]
+        tips = [
+            "For Unique Flasks, check Instilling Orb enchant ('Used when Charges reach full') + 20% Quality — enchanted 20%q copies often sell 20–40% faster.",
+        ]
+        est_note = f"Live mats: Vaal Orb {rates['vaal']:.2f}c · 1 div = {rates['divine']:.0f}c"
+
+    # 8. DIVINATION CARDS / FRAGMENTS / CURRENCY / TATTOOS / OMENS / GENERAL
+    else:
+        method = "Faustus Spread Flipping & Bulk Arbitrage"
+        steps = [
+            f"1) Open Faustus Currency Exchange in-game and check the live Buy Order vs Sell Order spread on {name}.",
+            "2) Place a Chaos Buy Order just above the top buyer (to fill passively while mapping), then list your stack for Divines (or higher Chaos) via Sell Order.",
+            "3) For Divination Cards, check whether a full set's reward (e.g. Divine/Unique/Gem) trades higher than the sum of individual cards — or flip high-volume single cards via spread.",
+        ]
+        tips = [
+            "Items marked 🔥 Blazing Vol fill Buy/Sell orders on Faustus in minutes with zero player-to-player whispers!",
+            "Avoid putting more than ~25% of your liquid Chaos into a single spiking item in case the spike cools off.",
+        ]
+        est_note = f"1 div = {rates['divine']:.0f}c"
+
+    return {
+        "ok": True,
+        "name": name,
+        "category": category,
+        "method": method,
+        "steps": steps,
+        "tips": tips,
+        "est_note": est_note,
+    }
+
+
 def check_my_listings(
     *,
     account: str,

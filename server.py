@@ -62,7 +62,7 @@ from exile_ai.pob_local import (
 )
 from exile_ai.pob_tree import get_tree_geometry
 from exile_ai.poe_ninja import lookup_ninja_price
-from exile_ai.trade_radar import check_my_listings, probe_live_turnover, scan_market
+from exile_ai.trade_radar import build_craft_guide, check_my_listings, probe_live_turnover, scan_market
 from exile_ai.poe_trade import (
     TradeError,
     build_trade_query,
@@ -675,6 +675,27 @@ class ExileHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, res)
             except TradeError as exc:
                 self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        if path == "/api/radar/guide":
+            cfg = load_config()
+            name = str(body.get("name") or "").strip()
+            if not name:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Item name is required"})
+                return
+            try:
+                res = build_craft_guide(
+                    name=name,
+                    category=str(body.get("category") or ""),
+                    base_type=str(body.get("base_type") or ""),
+                    variant=str(body.get("variant") or ""),
+                    details=str(body.get("details") or ""),
+                    chaos=float(body["chaos"]) if body.get("chaos") is not None else None,
+                    league=str(body.get("league") or cfg.get("league", "Covens")),
+                )
+                self._send_json(HTTPStatus.OK, res)
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
