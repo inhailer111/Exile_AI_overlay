@@ -1,9 +1,11 @@
-"""Dynamic, on-demand Path of Exile Trade Radar (zero static recipes, zero 24/7 polling).
+"""Dynamic, on-demand Path of Exile Profit & ROI Trade Radar (zero static recipes, zero 24/7 polling).
 
-Combines three real-time market velocity & profit signals:
-  1. Live poe.ninja Exchange Volume (`volumePrimaryValue`) + 7d sparkline momentum
-  2. Dynamic Stash Spikes & Live Meta Gem/Cluster Flips (computed live from poe.ninja)
-  3. On-demand Live PoE Trade Instant-Buyout Listing-Age ("Turnover") Probe + Seller Sales Tracker
+Discovers live, mathematically scored profit opportunities from the current league economy:
+  1. Faustus & Harvest Arbitrage (Essence reroll EV, 3-to-1 Essence/Oil vendor flips, Fossil & Deli Orb rerolls)
+  2. Live Skill Gem Plays (Off-hand 1/0->20/20 leveling, 20/0+GCP->20/20, Eternal Lab Transfigured EV, Vaal 21/20 EV)
+  3. Dynamic Profit Crafting (High-demand Cluster Jewel bases & Unique roll/Vaal flips with live material costs)
+  4. High-Velocity Mapping & Boss Drops (Faustus Exchange volume x 7d momentum)
+  5. On-demand Live PoE Trade Instant-Buyout Listing-Age ("Turnover") Probe & Seller Sales Tracker
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
+import math
 import statistics
 import time
 import urllib.parse
@@ -20,7 +23,7 @@ from typing import Any
 from .config import DATA_DIR, ensure_dirs
 from .poe_trade import TradeError, build_trade_query, search_trade
 
-CACHE_TTL = 10 * 60  # 10 min cache for fast repeated filtering (bypassed with refresh=True)
+CACHE_TTL = 10 * 60  # 10 min cache (bypassed on Force Fresh)
 _RAW_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 EXCHANGE_CATEGORIES = (
@@ -48,6 +51,23 @@ STASH_CATEGORIES = (
     "Invitation",
 )
 
+# Official 3-to-1 vendor Oil upgrade ladder
+OIL_LADDER = (
+    "Clear Oil",
+    "Sepia Oil",
+    "Amber Oil",
+    "Verdant Oil",
+    "Teal Oil",
+    "Azure Oil",
+    "Indigo Oil",
+    "Violet Oil",
+    "Crimson Oil",
+    "Black Oil",
+    "Opalescent Oil",
+    "Silver Oil",
+    "Golden Oil",
+)
+
 LISTINGS_SNAPSHOT_FILE = DATA_DIR / "radar_listings_snapshot.json"
 
 
@@ -55,7 +75,7 @@ def _fetch_json(url: str, timeout: int = 12) -> dict[str, Any]:
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "ExileAI-Overlay/2.1 (local-radar)",
+            "User-Agent": "ExileAI-Overlay/2.2 (local-radar)",
             "Accept": "application/json",
         },
     )
@@ -175,7 +195,11 @@ def _parse_stash_items(raw: dict[str, Any], category: str, div_chaos: float) -> 
                 "category": category,
                 "source": "stash",
                 "chaos": round(chaos_f, 2),
-                "divine": round(float(div_val), 2) if div_val is not None else (round(chaos_f / div_chaos, 2) if div_chaos > 0 else None),
+                "divine": (
+                    round(float(div_val), 2)
+                    if div_val is not None
+                    else (round(chaos_f / div_chaos, 2) if div_chaos > 0 else None)
+                ),
                 "volume_chaos": 0.0,
                 "unit_volume": 0.0,
                 "change_7d": round(change_7d, 1),
@@ -189,64 +213,94 @@ def _parse_stash_items(raw: dict[str, Any], category: str, div_chaos: float) -> 
     return out
 
 
-def _get_divine_and_gcp_rates(currency_raw: dict[str, Any]) -> tuple[float, float]:
+def _get_material_rates(currency_raw: dict[str, Any]) -> dict[str, float]:
     items_by_id = {it.get("id"): it.get("name", "") for it in currency_raw.get("items", []) if it.get("id")}
-    div_c = 200.0
-    gcp_c = 2.5
+    rates = {
+        "divine": 225.0,
+        "gcp": 2.5,
+        "alt": 0.11,
+        "scour": 0.7,
+        "vaal": 0.6,
+        "vivid": 0.04,
+        "primal": 0.05,
+        "wild": 0.05,
+    }
+    mapping = {
+        "divine orb": "divine",
+        "gemcutter's prism": "gcp",
+        "orb of alteration": "alt",
+        "orb of scouring": "scour",
+        "vaal orb": "vaal",
+        "vivid crystallised lifeforce": "vivid",
+        "primal crystallised lifeforce": "primal",
+        "wild crystallised lifeforce": "wild",
+    }
     for line in currency_raw.get("lines", []):
         nm = items_by_id.get(line.get("id", ""), "").lower()
         val = line.get("primaryValue")
-        if val is None:
-            continue
-        if nm == "divine orb":
-            div_c = float(val)
-        elif nm == "gemcutter's prism":
-            gcp_c = float(val)
-    return div_c, gcp_c
+        if val is not None and nm in mapping:
+            rates[mapping[nm]] = float(val)
+    return rates
 
 
-def scan_market(
+def _fmt_price(c_val: float, div_c: float) -> str:
+    if c_val >= div_c * 0.85:
+        return f"{round(c_val / div_c, 2)} div (~{int(round(c_val))}c)"
+    if c_val >= 10:
+        return f"{int(round(c_val))}c"
+    return f"{round(c_val, 1)}c"
+
+
+def _make_list_pricing(sell_c: float, div_c: float, est_cost: float | None = None) -> dict[str, str]:
+    if sell_c <= 0:
+        return {}
+    fast_c = max(1.0, sell_c * 0.94)
+    prem_c = sell_c * 1.15
+    max_craft = est_cost if (est_cost is not None and est_cost > 0) else max(1.0, sell_c * 0.65)
+    return {
+        "fast_sell": _fmt_price(fast_c, div_c),
+        "market": _fmt_price(sell_c, div_c),
+        "premium": _fmt_price(prem_c, div_c),
+        "max_craft_cost": _fmt_price(max_craft, div_c),
+    }
+
+
+def _velocity_weight(tier: str) -> float:
+    return {"blazing": 2.2, "fast": 1.6, "moderate": 1.0, "slow": 0.55}.get(tier, 1.0)
+
+
+def _compute_opportunity_score(profit_c: float, roi_pct: float, velocity_tier: str, change_7d: float = 0.0) -> float:
+    """Balanced ranking score: Profit x log(ROI) x Sell Speed x gentle momentum."""
+    p = max(1.0, profit_c)
+    r_mult = 1.0 + math.log1p(max(0.0, min(600.0, roi_pct))) / 2.2
+    v_mult = _velocity_weight(velocity_tier)
+    m_mult = 1.0 + max(-0.15, min(0.35, change_7d / 120.0))
+    return round(p * r_mult * v_mult * m_mult, 1)
+
+
+def scan_profit_playbook(
     *,
     league: str = "Covens",
-    mode: str = "fastest",
-    category: str = "all",
-    min_chaos: float = 2.0,
-    max_chaos: float = 5000.0,
-    limit: int = 30,
+    method: str = "all",
+    effort: str = "all",
+    min_budget: float = 2.0,
+    max_budget: float = 5000.0,
+    sort_by: str = "score",
+    limit: int = 40,
     force_refresh: bool = False,
 ) -> dict[str, Any]:
-    """On-demand dynamic market scan (no static recipes).
+    """Master dynamic ROI & fast-seller playbook (ZERO static recipes, starts as low as 2c!).
 
-    Modes:
-      - 'fastest': Highest live Exchange trade volume & velocity (Faustus Currency Exchange)
-      - 'spikes':  Biggest rising 7d momentum with real liquidity across Exchange + Stash
-      - 'flips':   Dynamic live Skill Gem (20/0->20/20, 20/20->21/20) & hot Cluster Base margins
+    Methods: 'all' | 'arbitrage' | 'craft' | 'gems' | 'farm'
+    Effort:  'all' | 'low' | 'medium' | 'high'
+    Sort:    'score' | 'profit' | 'roi' | 'speed'
     """
-    mode = (mode or "fastest").lower().strip()
-    cat_filter = (category or "all").strip()
+    method_f = (method or "all").lower().strip()
+    effort_f = (effort or "all").lower().strip()
+    sort_f = (sort_by or "score").lower().strip()
 
-    tasks: list[tuple[str, bool]] = [("Currency", True)]
-    seen = {("Currency", True)}
-
-    if mode == "fastest":
-        for c in EXCHANGE_CATEGORIES:
-            if (c, True) not in seen:
-                tasks.append((c, True))
-                seen.add((c, True))
-    elif mode == "flips":
-        for c, is_ex in [("SkillGem", False), ("ClusterJewel", False), ("Essence", True), ("Fossil", True)]:
-            if (c, is_ex) not in seen:
-                tasks.append((c, is_ex))
-                seen.add((c, is_ex))
-    else:  # spikes (scans both exchange + stash!)
-        for c in EXCHANGE_CATEGORIES:
-            if (c, True) not in seen:
-                tasks.append((c, True))
-                seen.add((c, True))
-        for c in STASH_CATEGORIES:
-            if (c, False) not in seen:
-                tasks.append((c, False))
-                seen.add((c, False))
+    tasks: list[tuple[str, bool]] = [(c, True) for c in EXCHANGE_CATEGORIES]
+    tasks.extend((c, False) for c in STASH_CATEGORIES)
 
     raws: dict[tuple[str, bool], dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=10) as pool:
@@ -260,167 +314,566 @@ def scan_market(
             except Exception:
                 raws[key] = {}
 
-    div_chaos, gcp_chaos = _get_divine_and_gcp_rates(raws.get(("Currency", True), {}))
+    rates = _get_material_rates(raws.get(("Currency", True), {}))
+    div_c = rates["divine"]
+    gcp_c = rates["gcp"]
 
-    results: list[dict[str, Any]] = []
+    opps: list[dict[str, Any]] = []
 
-    if mode == "fastest":
-        for c in EXCHANGE_CATEGORIES:
-            rows = _parse_exchange_items(raws.get((c, True), {}), c, div_chaos)
-            for r in rows:
-                if r["name"].lower() in ("chaos orb", "divine orb"):
-                    continue
-                if cat_filter != "all" and cat_filter.lower() not in (c.lower(), r["category"].lower()):
-                    continue
-                if r["chaos"] < min_chaos or r["chaos"] > max_chaos:
-                    continue
-                if r["volume_chaos"] < 150:
-                    continue
-                # Velocity score rewards high volume + positive momentum
-                mom_mult = 1.0 + max(-0.25, min(0.6, r["change_7d"] / 100.0))
-                r["score"] = round(r["volume_chaos"] * mom_mult, 1)
-                results.append(r)
-        results.sort(key=lambda x: (x["score"], x["volume_chaos"]), reverse=True)
+    # =========================================================================
+    # 1. FAUSTUS & HARVEST ARBITRAGE (Low effort, starts at ~2c!)
+    # =========================================================================
+    ess_rows = _parse_exchange_items(raws.get(("Essence", True), {}), "Essence", div_c)
+    deaf = [e for e in ess_rows if e["name"].startswith("Deafening Essence of ") and e["chaos"] > 0]
+    shriek = {
+        e["name"].removeprefix("Shrieking Essence of "): e
+        for e in ess_rows
+        if e["name"].startswith("Shrieking Essence of ") and e["chaos"] > 0
+    }
+    deaf_by_kind = {e["name"].removeprefix("Deafening Essence of "): e for e in deaf}
 
-    elif mode == "spikes":
-        all_rows: list[dict[str, Any]] = []
-        for c in EXCHANGE_CATEGORIES:
-            for r in _parse_exchange_items(raws.get((c, True), {}), c, div_chaos):
-                if r["volume_chaos"] >= 600 and r["change_7d"] >= 10.0:
-                    r["score"] = round(r["change_7d"] * (1.0 + min(4.0, r["volume_chaos"] / 5000.0)), 1)
-                    all_rows.append(r)
-        for c in STASH_CATEGORIES:
-            for r in _parse_stash_items(raws.get((c, False), {}), c, div_chaos):
-                # Require real market depth (listing_count >= 25) to filter noisy low-supply spikes!
-                lc = r["listing_count"] or 0
-                if lc >= 25 and r["change_7d"] >= 12.0:
-                    # Cap extreme low-base % jumps so high-depth real movers rank cleanly at top
-                    eff_chg = min(250.0, r["change_7d"])
-                    depth_mult = 1.0 + min(5.0, lc / 60.0)
-                    r["score"] = round(eff_chg * depth_mult, 1)
-                    all_rows.append(r)
+    # 1a. Live 3-to-1 Shrieking -> Deafening Vendor Arbitrage (Zero RNG!)
+    for kind, d_item in deaf_by_kind.items():
+        s_item = shriek.get(kind)
+        if not s_item or d_item["volume_chaos"] < 300:
+            continue
+        in_cost = round(3.0 * s_item["chaos"], 2)
+        sell_c = d_item["chaos"]
+        profit = round(sell_c - in_cost, 2)
+        if profit >= 1.5:
+            roi = round((profit / max(0.5, in_cost)) * 100.0, 1)
+            vel = d_item["velocity_tier"]
+            opps.append(
+                {
+                    "id": f"ess_3to1_{kind.lower()}",
+                    "name": f"3→1 Upgrade: {d_item['name']}",
+                    "search_term": d_item["name"],
+                    "method_group": "arbitrage",
+                    "category": "3-to-1 Essence Flip",
+                    "effort": "low",
+                    "velocity_tier": vel,
+                    "velocity_label": f"Faustus {int(d_item['volume_chaos']):,}c vol",
+                    "input_cost": in_cost,
+                    "sell_price": sell_c,
+                    "profit": profit,
+                    "roi_pct": roi,
+                    "change_7d": d_item["change_7d"],
+                    "chaos": sell_c,
+                    "divine": d_item["divine"],
+                    "list_pricing": _make_list_pricing(sell_c, div_c, in_cost),
+                    "summary": f"Buy 3× Shrieking ({s_item['chaos']:.1f}c ea = {in_cost:.1f}c) → vendor to 1× Deafening → sell {sell_c:.1f}c on Faustus.",
+                    "steps": [
+                        f"1) Place Faustus Buy Order for Shrieking Essence of {kind} at ~{s_item['chaos']:.1f}c (3× = {in_cost:.1f}c).",
+                        f"2) Vendor 3-to-1 (or click Upgrade in Essence Tab) into {d_item['name']}.",
+                        f"3) Sell {d_item['name']} on Faustus at ~{_fmt_price(sell_c, div_c)} (instant zero-whisper turnover!).",
+                    ],
+                    "tips": [
+                        "Zero RNG — guaranteed chaos per click as long as Shrieking stays cheaper than 1/3 Deafening.",
+                    ],
+                    "est_note": f"Live volume: {int(d_item['volume_chaos']):,}c/hr on Faustus · 1 div = {div_c:.0f}c",
+                    "score": _compute_opportunity_score(profit * 5.0, roi, vel, d_item["change_7d"]),
+                }
+            )
 
-        for r in all_rows:
-            if cat_filter != "all" and cat_filter.lower() not in r["category"].lower():
-                continue
-            if r["chaos"] < min_chaos or r["chaos"] > max_chaos:
-                continue
-            results.append(r)
-        results.sort(key=lambda x: (x["score"], x["change_7d"]), reverse=True)
+    # 1b. Live Harvest Deafening Essence Reroll EV (stack of 9 = 30 Primal LF!)
+    if len(deaf) >= 12:
+        deaf_sorted = sorted(deaf, key=lambda x: x["chaos"])
+        cheapest_pool = [e for e in deaf_sorted if e["volume_chaos"] >= 100] or deaf_sorted[:4]
+        cheapest = cheapest_pool[0]
+        others = [e for e in deaf if e["name"] != cheapest["name"]]
+        avg_other = sum(e["chaos"] for e in others) / len(others)
+        reroll_per_unit = (30.0 * rates["primal"]) / 9.0
+        in_stack = round((cheapest["chaos"] * 9.0) + (30.0 * rates["primal"]), 1)
+        ev_stack = round(avg_other * 9.0, 1)
+        profit_stack = round(ev_stack - in_stack, 1)
+        if profit_stack >= 5.0:
+            roi = round((profit_stack / max(1.0, in_stack)) * 100.0, 1)
+            top3 = sorted(deaf, key=lambda x: x["chaos"], reverse=True)[:4]
+            top_str = ", ".join(f"{t['name'].removeprefix('Deafening Essence of ')} ({t['chaos']:.0f}c)" for t in top3)
+            opps.append(
+                {
+                    "id": "harvest_deaf_essence",
+                    "name": f"Harvest Reroll 9× {cheapest['name'].removeprefix('Deafening Essence of ')} Essences",
+                    "search_term": top3[0]["name"],
+                    "method_group": "arbitrage",
+                    "category": "Harvest Essence Arbitrage",
+                    "effort": "low",
+                    "velocity_tier": "blazing",
+                    "velocity_label": "🔥 Faustus Instant",
+                    "input_cost": in_stack,
+                    "sell_price": ev_stack,
+                    "profit": profit_stack,
+                    "roi_pct": roi,
+                    "change_7d": top3[0]["change_7d"],
+                    "chaos": ev_stack,
+                    "divine": round(ev_stack / div_c, 2),
+                    "list_pricing": _make_list_pricing(top3[0]["chaos"], div_c, cheapest["chaos"] + reroll_per_unit),
+                    "summary": f"9× {cheapest['name'].removeprefix('Deafening Essence of ')} ({cheapest['chaos']:.1f}c ea) + 30 Primal LF ({30*rates['primal']:.1f}c) → EV {ev_stack:.0f}c/stack (+{profit_stack:.0f}c).",
+                    "steps": [
+                        f"1) Buy cheapest Deafening stacks on Faustus ({cheapest['name']} @ {cheapest['chaos']:.1f}c ea; 9× = {cheapest['chaos']*9:.0f}c).",
+                        f"2) Harvest bench: 'Change a stack of Essences' (30 Primal LF ≈ {30*rates['primal']:.1f}c per stack of 9!).",
+                        f"3) Stop & sell on Faustus whenever you hit top tiers: {top_str}.",
+                    ],
+                    "tips": [
+                        "Always reroll full stacks of 9 — Harvest charges 30 Primal Lifeforce per stack, not per essence!",
+                    ],
+                    "est_note": f"Avg other Deafening = {avg_other:.1f}c · Primal LF = {rates['primal']:.2f}c",
+                    "score": _compute_opportunity_score(profit_stack, roi, "blazing", 10.0),
+                }
+            )
 
-    elif mode == "flips":
-        # 1. Dynamic Meta Skill Gem flips (20/0 -> 20/20 via GCPs, or 20/20 -> 21/20 Vaal EV!)
-        gem_rows = _parse_stash_items(raws.get(("SkillGem", False), {}), "SkillGem", div_chaos)
-        by_gem: dict[str, dict[str, dict[str, Any]]] = {}
-        for g in gem_rows:
-            if (g["listing_count"] or 0) < 12:
-                continue
-            v = g.get("variant") or ""
-            if v in ("20", "20/20", "21/20c", "21/23c", "1/20"):
-                by_gem.setdefault(g["name"], {})[v] = g
+    # 1c. Live 3-to-1 Oil Vendor Arbitrage (starts at ~2c!)
+    oil_rows = _parse_exchange_items(raws.get(("Oil", True), {}), "Oil", div_c)
+    oil_map = {o["name"]: o for o in oil_rows}
+    for i in range(len(OIL_LADDER) - 1):
+        lo = oil_map.get(OIL_LADDER[i])
+        hi = oil_map.get(OIL_LADDER[i + 1])
+        if not lo or not hi or hi["volume_chaos"] < 120:
+            continue
+        in_c = round(3.0 * lo["chaos"], 2)
+        profit = round(hi["chaos"] - in_c, 2)
+        if profit >= 1.0:
+            roi = round((profit / max(0.5, in_c)) * 100.0, 1)
+            vel = hi["velocity_tier"]
+            opps.append(
+                {
+                    "id": f"oil_3to1_{i}",
+                    "name": f"3→1 Oil Flip: {lo['name']} → {hi['name']}",
+                    "search_term": hi["name"],
+                    "method_group": "arbitrage",
+                    "category": "3-to-1 Oil Flip",
+                    "effort": "low",
+                    "velocity_tier": vel,
+                    "velocity_label": f"Faustus {int(hi['volume_chaos']):,}c vol",
+                    "input_cost": in_c,
+                    "sell_price": hi["chaos"],
+                    "profit": profit,
+                    "roi_pct": roi,
+                    "change_7d": hi["change_7d"],
+                    "chaos": hi["chaos"],
+                    "divine": hi["divine"],
+                    "list_pricing": _make_list_pricing(hi["chaos"], div_c, in_c),
+                    "summary": f"3× {lo['name']} ({lo['chaos']:.1f}c ea = {in_c:.1f}c) → vendor into 1× {hi['name']} ({hi['chaos']:.1f}c).",
+                    "steps": [
+                        f"1) Buy {lo['name']} in bulk on Faustus (~{lo['chaos']:.1f}c ea; 3× = {in_c:.1f}c).",
+                        f"2) Vendor 3-to-1 into {hi['name']}.",
+                        f"3) Sell {hi['name']} on Faustus at ~{_fmt_price(hi['chaos'], div_c)}.",
+                    ],
+                    "tips": ["Guaranteed risk-free vendor spread — check Faustus live buy/sell spread before placing big orders."],
+                    "est_note": f"Live Faustus vol: {int(hi['volume_chaos']):,}c",
+                    "score": _compute_opportunity_score(profit * 4.0, roi, vel, hi["change_7d"]),
+                }
+            )
 
-        gcp20_cost = round(20.0 * gcp_chaos, 1)
-        for gname, variants in by_gem.items():
-            # Flip A: Buy 20/0 + 20 GCP -> Sell 20/20
-            g20 = variants.get("20")
-            g2020 = variants.get("20/20")
-            if g20 and g2020 and (g2020["listing_count"] or 0) >= 20:
-                cost = g20["chaos"] + gcp20_cost
-                profit = g2020["chaos"] - cost
-                if profit >= 15.0 and min_chaos <= g2020["chaos"] <= max_chaos:
-                    roi = round((profit / max(1.0, cost)) * 100.0, 0)
-                    results.append(
-                        {
-                            "name": gname,
-                            "base_type": "",
-                            "category": "Gem 20/20 Flip",
-                            "source": "dynamic_flip",
-                            "chaos": g2020["chaos"],
-                            "divine": g2020["divine"],
-                            "est_cost": round(cost, 1),
-                            "est_profit": round(profit, 1),
-                            "roi_pct": roi,
-                            "change_7d": g2020["change_7d"],
-                            "listing_count": g2020["listing_count"],
-                            "details": (
-                                f"20/0 ({g20['chaos']:.0f}c) + 20 GCP ({gcp20_cost:.0f}c) → 20/20 ({g2020['chaos']:.0f}c) · "
-                                f"+{profit:.0f}c ({int(roi)}% ROI) · {g2020['listing_count']} listed"
-                            ),
-                            "velocity_tier": "fast" if (g2020["listing_count"] or 0) >= 60 else "moderate",
-                            "score": round(profit * (1.0 + min(2.0, (g2020["listing_count"] or 0) / 80.0)), 1),
-                        }
-                    )
-            # Flip B: Level/Vaal 20/20 -> 21/20c (~12.5% Vaal hit rate, +12.5% stays 20/20)
-            g2120 = variants.get("21/20c")
-            if g2020 and g2120 and (g2120["listing_count"] or 0) >= 20:
-                # Conservative EV: 1/8 chance to hit 21/20c, 5/8 chance to stay ~20/20c (~60% value)
-                ev = (0.125 * g2120["chaos"]) + (0.625 * g2020["chaos"] * 0.65)
-                cost = g2020["chaos"] + 1.0  # +1 Vaal Orb
-                profit = ev - cost
-                if profit >= 25.0 and min_chaos <= g2120["chaos"] <= max_chaos:
-                    roi = round((profit / max(1.0, cost)) * 100.0, 0)
-                    results.append(
-                        {
-                            "name": gname,
-                            "base_type": "",
-                            "category": "Gem Vaal 21/20 EV",
-                            "source": "dynamic_flip",
-                            "chaos": g2120["chaos"],
-                            "divine": g2120["divine"],
-                            "est_cost": round(cost, 1),
-                            "est_profit": round(profit, 1),
-                            "roi_pct": roi,
-                            "change_7d": g2120["change_7d"],
-                            "listing_count": g2120["listing_count"],
-                            "details": (
-                                f"Vaal 20/20 ({g2020['chaos']:.0f}c) → 21/20c ({g2120['chaos']:.0f}c) · "
-                                f"EV +{profit:.0f}c/gem · {g2120['listing_count']} listed"
-                            ),
-                            "velocity_tier": "fast" if (g2120["listing_count"] or 0) >= 50 else "moderate",
-                            "score": round(profit * (1.0 + min(2.0, (g2120["listing_count"] or 0) / 60.0)), 1),
-                        }
-                    )
-
-        # 2. Hot high-demand Cluster Jewel bases (ilvl 84+ with strong depth & value)
-        cl_rows = _parse_stash_items(raws.get(("ClusterJewel", False), {}), "ClusterJewel", div_chaos)
-        for cl in cl_rows:
-            if (cl["listing_count"] or 0) < 25:
-                continue
-            if cl["chaos"] < max(15.0, min_chaos) or cl["chaos"] > max_chaos:
-                continue
-            if cl["change_7d"] >= 0 or (cl["listing_count"] or 0) >= 60:
-                score = cl["chaos"] * (1.0 + max(0.0, cl["change_7d"] / 40.0)) * min(2.5, (cl["listing_count"] or 0) / 50.0)
-                results.append(
+    # 1d. Live Harvest Fossil & Delirium Orb Reroll EV
+    for cat_name, lf_key, stack_sz, label in [
+        ("Fossil", "wild", 10, "Harvest Fossil Reroll"),
+        ("DeliriumOrb", "primal", 10, "Harvest Delirium Orb Reroll"),
+    ]:
+        rows = [x for x in _parse_exchange_items(raws.get((cat_name, True), {}), cat_name, div_c) if x["chaos"] > 0]
+        if len(rows) >= 6:
+            rows_sorted = sorted(rows, key=lambda x: x["chaos"])
+            cheap_pool = [x for x in rows_sorted if x["volume_chaos"] >= 50] or rows_sorted[:3]
+            cheap = cheap_pool[0]
+            others = [x for x in rows if x["name"] != cheap["name"]]
+            avg_o = sum(x["chaos"] for x in others) / len(others)
+            lf_c = 30.0 * rates[lf_key]
+            in_c = round(cheap["chaos"] * stack_sz + lf_c, 1)
+            ev_c = round(avg_o * stack_sz, 1)
+            profit = round(ev_c - in_c, 1)
+            if profit >= 8.0:
+                roi = round((profit / max(1.0, in_c)) * 100.0, 1)
+                top3 = sorted(rows, key=lambda x: x["chaos"], reverse=True)[:3]
+                top_s = ", ".join(f"{t['name']} ({t['chaos']:.0f}c)" for t in top3)
+                opps.append(
                     {
-                        "name": f"{cl['base_type']}: {cl['name']}",
-                        "base_type": cl["base_type"],
-                        "category": "Hot Cluster Base",
-                        "source": "dynamic_flip",
-                        "chaos": cl["chaos"],
-                        "divine": cl["divine"],
-                        "change_7d": cl["change_7d"],
-                        "listing_count": cl["listing_count"],
-                        "details": f"{cl['variant']} · ilvl {cl.get('level_req') or '?'} · {cl['listing_count']} listed",
-                        "velocity_tier": "fast" if (cl["listing_count"] or 0) >= 80 else "moderate",
-                        "score": round(score, 1),
+                        "id": f"harvest_{cat_name.lower()}",
+                        "name": f"{label} ({stack_sz}× {cheap['name']})",
+                        "search_term": top3[0]["name"],
+                        "method_group": "arbitrage",
+                        "category": label,
+                        "effort": "low",
+                        "velocity_tier": "fast",
+                        "velocity_label": "⚡ Faustus Bulk",
+                        "input_cost": in_c,
+                        "sell_price": ev_c,
+                        "profit": profit,
+                        "roi_pct": roi,
+                        "change_7d": top3[0]["change_7d"],
+                        "chaos": ev_c,
+                        "divine": round(ev_c / div_c, 2),
+                        "list_pricing": _make_list_pricing(top3[0]["chaos"], div_c, cheap["chaos"] + lf_c / stack_sz),
+                        "summary": f"{stack_sz}× {cheap['name']} ({cheap['chaos']:.1f}c) + 30 {lf_key.title()} LF ({lf_c:.1f}c) → EV {ev_c:.0f}c (+{profit:.0f}c).",
+                        "steps": [
+                            f"1) Buy cheap bulk {cheap['name']} on Faustus (~{cheap['chaos']:.1f}c ea; {stack_sz}× = {cheap['chaos']*stack_sz:.0f}c).",
+                            f"2) Harvest reroll full stacks of {stack_sz} (30 {lf_key.title()} LF ≈ {lf_c:.1f}c/stack).",
+                            f"3) Keep & sell top winners on Faustus: {top_s}.",
+                        ],
+                        "tips": [f"Always reroll full stacks of {stack_sz} so Lifeforce cost per unit stays tiny."],
+                        "est_note": f"Avg other = {avg_o:.1f}c · {lf_key.title()} LF = {rates[lf_key]:.2f}c",
+                        "score": _compute_opportunity_score(profit, roi, "fast", top3[0]["change_7d"]),
                     }
                 )
 
-        if cat_filter != "all":
-            results = [r for r in results if cat_filter.lower() in r["category"].lower()]
-        results.sort(key=lambda x: x["score"], reverse=True)
+    # =========================================================================
+    # 2. LIVE SKILL GEM PLAYS (Off-hand 1/0->20/20, GCP 20/20, Vaal 21/20, Lab Transfigured!)
+    # =========================================================================
+    gem_rows = _parse_stash_items(raws.get(("SkillGem", False), {}), "SkillGem", div_c)
+    by_gem: dict[str, dict[str, dict[str, Any]]] = {}
+    for g in gem_rows:
+        if (g["listing_count"] or 0) < 15:
+            continue
+        v = g.get("variant") or ""
+        if v in ("1", "1/20", "20", "20/20", "21/20c", "21/23c"):
+            by_gem.setdefault(g["name"], {})[v] = g
+
+    gcp20_c = round(20.0 * gcp_c, 1)
+    gem_opps: list[dict[str, Any]] = []
+    for gname, vs in by_gem.items():
+        g1 = vs.get("1")
+        g120 = vs.get("1/20")
+        g20 = vs.get("20")
+        g2020 = vs.get("20/20")
+        g2120 = vs.get("21/20c")
+
+        # 2a. Off-Hand Weapon Swap Leveling (Buy 1/20 or 1/0 -> Level to 20/20 while mapping! Starts at 2c!)
+        if g2020 and (g2020["listing_count"] or 0) >= 35 and g2020["chaos"] >= 20.0:
+            buy_base = g120 if (g120 and g120["chaos"] < g2020["chaos"] * 0.6) else g1
+            if buy_base:
+                in_c = max(2.0, buy_base["chaos"] + (0.0 if buy_base is g120 else gcp20_c))
+                profit = round(g2020["chaos"] - in_c, 1)
+                if profit >= 18.0:
+                    roi = round((profit / in_c) * 100.0, 1)
+                    vel = "fast" if (g2020["listing_count"] or 0) >= 70 else "moderate"
+                    is_trans = " of " in gname.lower()
+                    gem_opps.append(
+                        {
+                            "id": f"gem_lvl_{gname[:24]}",
+                            "name": f"Off-Hand Level: {gname} (→ 20/20)",
+                            "search_term": gname,
+                            "probe_meta": {"gem_level": 20, "gem_quality": 20},
+                            "method_group": "gems",
+                            "category": "Off-Hand Gem Leveling",
+                            "effort": "low",
+                            "velocity_tier": vel,
+                            "velocity_label": f"{g2020['listing_count']} listed (20/20)",
+                            "input_cost": round(in_c, 1),
+                            "sell_price": g2020["chaos"],
+                            "profit": profit,
+                            "roi_pct": roi,
+                            "change_7d": g2020["change_7d"],
+                            "chaos": g2020["chaos"],
+                            "divine": g2020["divine"],
+                            "list_pricing": _make_list_pricing(g2020["chaos"], div_c, in_c),
+                            "summary": f"Buy {'1/20' if buy_base is g120 else '1/0 + 20 GCP'} (~{in_c:.0f}c) → level 6× in weapon swap → sell 20/20 for {g2020['chaos']:.0f}c (+{profit:.0f}c/gem, +{profit*6:.0f}c per 6-swap!).",
+                            "steps": [
+                                f"1) Buy 6 copies of {gname} ({'1/20' if buy_base is g120 else '1/0'} @ ~{buy_base['chaos']:.0f}c ea) and socket them in your off-hand weapon swap.",
+                                f"2) Map normally until Lv. 20 (zero extra clicks!){'' if buy_base is g120 else f' Quality to 20% with 20 GCP (~{gcp20_c:.0f}c) or vendor Lv20+1GCP if Support.'}",
+                                f"3) List clean 20/20 copies at ~{_fmt_price(g2020['chaos'] * 0.94, div_c)} for fast Instant Buyout sale.",
+                            ],
+                            "tips": [
+                                "6× gems in off-hand weapon swap = 6× this profit passively while you map!"
+                                + (" Transfigured gem — also great Eternal Lab Divine Font target!" if is_trans else ""),
+                            ],
+                            "est_note": f"20× GCP ≈ {gcp20_c:.0f}c · {g2020['listing_count']} active 20/20 listings",
+                            "score": _compute_opportunity_score(profit, roi, vel, g2020["change_7d"]),
+                        }
+                    )
+
+        # 2b. Instant 20/0 + 20 GCP -> 20/20 Flip (zero leveling!)
+        if g20 and g2020 and (g2020["listing_count"] or 0) >= 25:
+            in_c = round(g20["chaos"] + gcp20_c, 1)
+            profit = round(g2020["chaos"] - in_c, 1)
+            if profit >= 15.0:
+                roi = round((profit / max(1.0, in_c)) * 100.0, 1)
+                vel = "fast" if (g2020["listing_count"] or 0) >= 60 else "moderate"
+                gem_opps.append(
+                    {
+                        "id": f"gem_gcp_{gname[:24]}",
+                        "name": f"Instant 20/20 GCP Flip: {gname}",
+                        "search_term": gname,
+                        "probe_meta": {"gem_level": 20, "gem_quality": 20},
+                        "method_group": "gems",
+                        "category": "Instant 20/20 Gem Flip",
+                        "effort": "low",
+                        "velocity_tier": vel,
+                        "velocity_label": f"{g2020['listing_count']} listed (20/20)",
+                        "input_cost": in_c,
+                        "sell_price": g2020["chaos"],
+                        "profit": profit,
+                        "roi_pct": roi,
+                        "change_7d": g2020["change_7d"],
+                        "chaos": g2020["chaos"],
+                        "divine": g2020["divine"],
+                        "list_pricing": _make_list_pricing(g2020["chaos"], div_c, in_c),
+                        "summary": f"Buy 20/0 ({g20['chaos']:.0f}c) + 20 GCP ({gcp20_c:.0f}c) → sell 20/20 at {g2020['chaos']:.0f}c (+{profit:.0f}c instant!).",
+                        "steps": [
+                            f"1) Buy uncorrupted Lv.20/0% {gname} via Instant Buyout (~{g20['chaos']:.0f}c).",
+                            f"2) Apply 20× Gemcutter's Prisms (~{gcp20_c:.0f}c on Faustus).",
+                            f"3) List immediately at {_fmt_price(g2020['chaos'] * 0.94, div_c)} for Fast Sell (market {g2020['chaos']:.0f}c).",
+                        ],
+                        "tips": ["Click ⚡ Turnover first to verify 20/20 listings are moving quickly before buying multiple copies."],
+                        "est_note": f"GCP = {gcp_c:.2f}c · 20× GCP = {gcp20_c:.0f}c",
+                        "score": _compute_opportunity_score(profit * 1.15, roi, vel, g2020["change_7d"]),
+                    }
+                )
+
+        # 2c. Vaal 20/20 -> 21/20c EV Flip (Medium effort)
+        if g2020 and g2120 and (g2120["listing_count"] or 0) >= 25:
+            in_c = round(g2020["chaos"] + rates["vaal"], 1)
+            # Conservative EV: 1/8 hit 21/20c, 5/8 stay 20/20c (~60% value), 2/8 brick/lvl19
+            ev_c = round((0.125 * g2120["chaos"]) + (0.625 * g2020["chaos"] * 0.60), 1)
+            profit = round(ev_c - in_c, 1)
+            if profit >= 20.0:
+                roi = round((profit / max(1.0, in_c)) * 100.0, 1)
+                vel = "fast" if (g2120["listing_count"] or 0) >= 55 else "moderate"
+                gem_opps.append(
+                    {
+                        "id": f"gem_vaal_{gname[:24]}",
+                        "name": f"Vaal 21/20 EV: {gname}",
+                        "search_term": gname,
+                        "probe_meta": {"gem_level": 21, "gem_quality": 20},
+                        "method_group": "gems",
+                        "category": "Vaal 21/20 Gem EV",
+                        "effort": "medium",
+                        "velocity_tier": vel,
+                        "velocity_label": f"{g2120['listing_count']} listed (21/20c)",
+                        "input_cost": in_c,
+                        "sell_price": g2120["chaos"],
+                        "profit": profit,
+                        "roi_pct": roi,
+                        "change_7d": g2120["change_7d"],
+                        "chaos": g2120["chaos"],
+                        "divine": g2120["divine"],
+                        "list_pricing": _make_list_pricing(g2120["chaos"], div_c, in_c),
+                        "summary": f"Vaal 20/20 ({g2020['chaos']:.0f}c) → 12.5% hit 21/20c ({g2120['chaos']:.0f}c) · EV +{profit:.0f}c/gem.",
+                        "steps": [
+                            f"1) Level or buy 6–8 copies of 20/20 {gname} (~{g2020['chaos']:.0f}c ea) to smooth out Vaal RNG.",
+                            f"2) Vaal Orb ({rates['vaal']:.1f}c) each copy (~1 in 8 hits Lv.21/20%; ~5 in 8 stay 20/20c).",
+                            f"3) List 21/20c jackpots at ~{_fmt_price(g2120['chaos'] * 0.94, div_c)} and recoup costs selling leftover 20/20c copies.",
+                        ],
+                        "tips": ["Do in batches of 6–8 (or level in weapon swap first) so one unlucky Vaal doesn't eat your bankroll."],
+                        "est_note": f"21/20c = {_fmt_price(g2120['chaos'], div_c)} · Vaal = {rates['vaal']:.2f}c",
+                        "score": _compute_opportunity_score(profit, roi, vel, g2120["change_7d"]),
+                    }
+                )
+
+    gem_opps.sort(key=lambda x: x["score"], reverse=True)
+    opps.extend(gem_opps[:14])
+
+    # =========================================================================
+    # 3. DYNAMIC PROFIT CRAFTING (Hot Cluster Jewels + High-Velocity Uniques!)
+    # =========================================================================
+    cl_rows = _parse_stash_items(raws.get(("ClusterJewel", False), {}), "ClusterJewel", div_c)
+    craft_opps: list[dict[str, Any]] = []
+    for cl in cl_rows:
+        lc = cl["listing_count"] or 0
+        if lc < 30 or cl["chaos"] < 8.0:
+            continue
+        var = cl.get("variant") or ""
+        base_nm = cl["base_type"] or "Cluster Jewel"
+        # Skip non-optimal passive counts (like 9-11p Large or 6p Medium) unless ilvl 84 high value
+        is_opt = (
+            ("8 passives" in var and "Large" in base_nm)
+            or (("4 passives" in var or "5 passives" in var) and "Medium" in base_nm)
+            or (("2 passives" in var or "3 passives" in var) and "Small" in base_nm)
+            or ((cl.get("level_req") or 0) >= 84 and cl["chaos"] >= 35)
+        )
+        if not is_opt:
+            continue
+        base_c = cl["chaos"]
+        # Estimate rolling mats (~120 Alts or 6 Harvest Reforges ≈ 12-25c for medium, 35-65c for large)
+        if "Large" in base_nm:
+            roll_mats = round(max(18.0, 45.0 * rates["vivid"] * 6), 1)
+            target_sell = round(base_c * 2.1 + 45.0, 1)
+            eff = "high" if (cl.get("level_req") or 0) >= 84 else "medium"
+        elif "Medium" in base_nm:
+            roll_mats = round(max(12.0, 120.0 * rates["alt"]), 1)
+            target_sell = round(base_c * 2.2 + 35.0, 1)
+            eff = "medium"
+        else:
+            roll_mats = round(max(8.0, 80.0 * rates["alt"]), 1)
+            target_sell = round(base_c * 2.0 + 25.0, 1)
+            eff = "low"
+
+        in_c = round(base_c + roll_mats, 1)
+        profit = round(target_sell - in_c, 1)
+        if profit < 15.0:
+            continue
+        roi = round((profit / max(1.0, in_c)) * 100.0, 1)
+        vel = "fast" if lc >= 90 else "moderate"
+        guide = build_craft_guide(
+            name=f"{base_nm}: {cl['name']}",
+            category="ClusterJewel",
+            base_type=base_nm,
+            variant=var,
+            details=cl["details"],
+            chaos=target_sell,
+            league=league,
+        )
+        craft_opps.append(
+            {
+                "id": f"cl_{cl['name'][:22]}_{var[:6]}",
+                "name": f"Craft {base_nm}: {cl['name']} ({var})",
+                "search_term": base_nm,
+                "method_group": "craft",
+                "category": "Cluster Profit Craft",
+                "effort": eff,
+                "velocity_tier": vel,
+                "velocity_label": f"{lc} bases listed · {cl['change_7d']:+.0f}% 7d",
+                "input_cost": in_c,
+                "sell_price": target_sell,
+                "profit": profit,
+                "roi_pct": roi,
+                "change_7d": cl["change_7d"],
+                "chaos": target_sell,
+                "divine": round(target_sell / div_c, 2),
+                "list_pricing": _make_list_pricing(target_sell, div_c, in_c),
+                "summary": f"Base ~{base_c:.0f}c ({var}, ilvl {cl.get('level_req') or '?'}) + ~{roll_mats:.0f}c mats → rolled target ~{target_sell:.0f}c (+{profit:.0f}c est).",
+                "steps": guide["steps"],
+                "tips": guide["tips"],
+                "est_note": guide["est_note"],
+                "score": _compute_opportunity_score(profit, roi, vel, cl["change_7d"]),
+            }
+        )
+
+    craft_opps.sort(key=lambda x: x["score"], reverse=True)
+    opps.extend(craft_opps[:12])
+
+    # =========================================================================
+    # 4. HIGH-VELOCITY MAPPING / BOSS DROPS & FAUSTUS SPREADS (Low effort, starts at 2c!)
+    # =========================================================================
+    farm_opps: list[dict[str, Any]] = []
+    for c in EXCHANGE_CATEGORIES:
+        for r in _parse_exchange_items(raws.get((c, True), {}), c, div_c):
+            if r["name"].lower() in ("chaos orb", "divine orb"):
+                continue
+            if r["chaos"] < 2.0 or r["volume_chaos"] < 3500:
+                continue
+            # Estimate conservative ~10% Faustus Buy->Sell spread OR direct farm drop value
+            spread_in = round(r["chaos"] * 0.90, 2)
+            spread_profit = round(r["chaos"] - spread_in, 2)
+            # Bulk stack (e.g. 10x for cheap items, 1x for >40c items)
+            qty = 10 if r["chaos"] < 25 else (5 if r["chaos"] < 80 else 1)
+            in_c = round(spread_in * qty, 1)
+            sell_c = round(r["chaos"] * qty, 1)
+            prof_c = round(sell_c - in_c, 1)
+            roi = round((prof_c / max(1.0, in_c)) * 100.0, 1)
+            vel = r["velocity_tier"]
+            guide = build_craft_guide(
+                name=r["name"], category=r["category"], chaos=r["chaos"], league=league
+            )
+            farm_opps.append(
+                {
+                    "id": f"farm_{r['name'][:24]}",
+                    "name": f"{r['name']}" + (f" (×{qty} Bulk)" if qty > 1 else ""),
+                    "search_term": r["name"],
+                    "method_group": "farm",
+                    "category": f"Hot {r['category']}",
+                    "effort": "low",
+                    "velocity_tier": vel,
+                    "velocity_label": f"🔥 {int(r['volume_chaos']):,}c/hr Faustus vol",
+                    "input_cost": in_c,
+                    "sell_price": sell_c,
+                    "profit": prof_c,
+                    "roi_pct": roi,
+                    "change_7d": r["change_7d"],
+                    "chaos": r["chaos"],
+                    "divine": r["divine"],
+                    "list_pricing": _make_list_pricing(r["chaos"], div_c, spread_in),
+                    "summary": f"{r['chaos']:.1f}c ea · ~{int(r['unit_volume']):,} units/hr traded on Faustus ({r['change_7d']:+.1f}% 7d). Farm or flip ×{qty} stack (~+{prof_c:.0f}c).",
+                    "steps": guide["steps"],
+                    "tips": guide["tips"],
+                    "est_note": f"Unit price: {r['chaos']:.2f}c · Faustus vol: {int(r['volume_chaos']):,}c/hr",
+                    "score": _compute_opportunity_score(
+                        max(prof_c, min(120.0, r["volume_chaos"] / 1800.0)),
+                        roi + max(0.0, r["change_7d"]),
+                        vel,
+                        r["change_7d"],
+                    ),
+                }
+            )
+
+    farm_opps.sort(key=lambda x: x["score"], reverse=True)
+    opps.extend(farm_opps[:14])
+
+    # Apply user filters (method, effort, budget range on input_cost!)
+    filtered = []
+    for o in opps:
+        if method_f != "all" and o["method_group"] != method_f:
+            continue
+        if effort_f != "all" and o["effort"] != effort_f:
+            continue
+        if o["input_cost"] < min_budget or o["input_cost"] > max_budget:
+            continue
+        filtered.append(o)
+
+    if sort_f == "profit":
+        filtered.sort(key=lambda x: (x["profit"], x["score"]), reverse=True)
+    elif sort_f == "roi":
+        filtered.sort(key=lambda x: (x["roi_pct"], x["profit"]), reverse=True)
+    elif sort_f == "speed":
+        filtered.sort(key=lambda x: (_velocity_weight(x["velocity_tier"]), x["score"]), reverse=True)
+    else:
+        filtered.sort(key=lambda x: x["score"], reverse=True)
+
+    # Build Top 3 "Best Right Now" spotlight (try to diversify across method groups when method == 'all')
+    top3: list[dict[str, Any]] = []
+    if method_f == "all" and len(filtered) >= 3:
+        used_groups: set[str] = set()
+        for o in filtered:
+            if o["method_group"] not in used_groups:
+                top3.append(o)
+                used_groups.add(o["method_group"])
+            if len(top3) == 3:
+                break
+        for o in filtered:
+            if len(top3) >= 3:
+                break
+            if o not in top3:
+                top3.append(o)
+    else:
+        top3 = filtered[:3]
+
+    top3_ids = {x["id"] for x in top3}
+    rest = [x for x in filtered if x["id"] not in top3_ids][:limit]
 
     return {
         "ok": True,
         "league": league,
-        "mode": mode,
-        "category": cat_filter,
-        "divine_chaos": round(div_chaos, 1),
-        "gcp_chaos": round(gcp_chaos, 2),
+        "method": method_f,
+        "effort": effort_f,
+        "sort_by": sort_f,
+        "divine_chaos": round(div_c, 1),
+        "gcp_chaos": round(gcp_c, 2),
+        "rates": {k: round(v, 2) for k, v in rates.items()},
         "scanned_at": time.time(),
-        "total_matches": len(results),
-        "items": results[:limit],
+        "total_matches": len(filtered),
+        "top3": top3,
+        "items": rest,
     }
+
+
+def scan_market(
+    *,
+    league: str = "Covens",
+    mode: str = "fastest",
+    category: str = "all",
+    min_chaos: float = 2.0,
+    max_chaos: float = 5000.0,
+    limit: int = 30,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    """Backwards-compatible wrapper for CLI/legacy mode calls."""
+    mode_map = {"fastest": "farm", "spikes": "all", "flips": "gems"}
+    return scan_profit_playbook(
+        league=league,
+        method=mode_map.get(mode, "all"),
+        min_budget=min_chaos,
+        max_budget=max_chaos,
+        limit=limit,
+        force_refresh=force_refresh,
+    )
 
 
 def _outlier_safe_median(values: list[float]) -> float:
@@ -428,7 +881,6 @@ def _outlier_safe_median(values: list[float]) -> float:
         return 0.0
     vals = sorted(values)
     if len(vals) >= 4:
-        # Drop lowest 1 (price fixer) and highest 1 (outlier)
         vals = vals[1:-1]
     return round(float(statistics.median(vals)), 2)
 
@@ -450,20 +902,23 @@ def probe_live_turnover(
     game: str = "poe1",
     league: str = "Covens",
     status: str = "securable",
+    gem_level: int | None = None,
+    gem_quality: int | None = None,
 ) -> dict[str, Any]:
-    """Measure real-world sales velocity on Path of Exile Trade!
-
-    Queries the cheapest 10 Instant Buyout listings and computes their median listing age:
-      - If the cheapest 10 listings were all posted < 20 min ago, old cheap listings are
-        being bought out immediately -> BLAZING FAST turnover!
-      - If the cheapest listings have been sitting for 24h+, turnover is SLOW / STALE.
-    """
+    """Measure real-world sales velocity on Path of Exile Trade (cheapest 10 Instant Buyouts)."""
     term = term.strip()
     if not term:
         raise ValueError("Item name / term is required")
 
     payload = build_trade_query(term=term, game=game, online_only=True)
     payload["query"]["status"] = {"option": status}
+    if gem_level or gem_quality:
+        misc = payload["query"].setdefault("filters", {}).setdefault("misc_filters", {}).setdefault("filters", {})
+        if gem_level:
+            misc["gem_level"] = {"min": int(gem_level)}
+        if gem_quality:
+            misc["quality"] = {"min": int(gem_quality)}
+
     res = search_trade(payload, game=game, league=league, max_results=10)
     listings = res.get("listings") or []
 
@@ -497,7 +952,6 @@ def probe_live_turnover(
         speed_label = f"🧊 Slow / Stale (~{round(med_age / 60.0, 1)}h median age)"
         speed_tier = "slow"
 
-    # Dominant currency outlier-safe median
     dom_cur = max(prices_by_cur.items(), key=lambda kv: len(kv[1]))[0] if prices_by_cur else ""
     dom_prices = prices_by_cur.get(dom_cur, [])
     med_price = _outlier_safe_median(dom_prices) if dom_prices else None
@@ -521,36 +975,6 @@ def probe_live_turnover(
     }
 
 
-def _get_material_rates(currency_raw: dict[str, Any]) -> dict[str, float]:
-    items_by_id = {it.get("id"): it.get("name", "") for it in currency_raw.get("items", []) if it.get("id")}
-    rates = {
-        "divine": 225.0,
-        "gcp": 2.7,
-        "alt": 0.11,
-        "scour": 0.7,
-        "vaal": 0.8,
-        "vivid": 0.04,
-        "primal": 0.05,
-        "wild": 0.06,
-    }
-    mapping = {
-        "divine orb": "divine",
-        "gemcutter's prism": "gcp",
-        "orb of alteration": "alt",
-        "orb of scouring": "scour",
-        "vaal orb": "vaal",
-        "vivid crystallised lifeforce": "vivid",
-        "primal crystallised lifeforce": "primal",
-        "wild crystallised lifeforce": "wild",
-    }
-    for line in currency_raw.get("lines", []):
-        nm = items_by_id.get(line.get("id", ""), "").lower()
-        val = line.get("primaryValue")
-        if val is not None and nm in mapping:
-            rates[mapping[nm]] = float(val)
-    return rates
-
-
 def build_craft_guide(
     *,
     name: str,
@@ -561,7 +985,7 @@ def build_craft_guide(
     chaos: float | None = None,
     league: str = "Covens",
 ) -> dict[str, Any]:
-    """Generate a dynamic, live-priced Basic Craft / Flip Guide for any PoE item (zero static recipes)."""
+    """Generate a dynamic, live-priced Basic Craft / Flip Guide + Suggested List Prices for any PoE item."""
     currency_raw = _fetch_raw_overview(league, "Currency", True, False)
     rates = _get_material_rates(currency_raw)
 
@@ -569,22 +993,18 @@ def build_craft_guide(
     cat_l = (category or "").lower()
     var_l = (variant or "").lower()
 
-    title = f"Craft / Flip Guide: {name}"
     method = "Flip / Arbitrage"
     steps: list[str] = []
     tips: list[str] = []
     est_note = ""
 
-    # 1. CLUSTER JEWELS
     if "cluster" in cat_l or "cluster jewel" in nm_l:
         method = "Cluster Rolling (Harvest / Alt-Regal)"
         size = "Large (8 passives)" if "large" in nm_l else ("Small (2-3 passives)" if "small" in nm_l else "Medium (4-5 passives)")
-        # Pick Harvest Reforge tag dynamically from the cluster enchant text
-        reforge = "Harvest Reforge matching tag (or Alt + Aug + Regal)"
-        lf_cost = round(50 * rates["vivid"], 1)
+        reforge = f"Alt + Aug + Regal (~{round(100 * rates['alt'], 1)}c per 100 Alts) or matching Harvest Reforge"
         if any(w in nm_l for w in ("chaos", "poison", "wither")):
             reforge = f"Harvest Reforge Chaos (75 Vivid LF ≈ {round(75 * rates['vivid'], 1)}c/roll)"
-        elif any(w in nm_l for w in ("crit",)):
+        elif "crit" in nm_l:
             reforge = f"Harvest Reforge Critical (150 Vivid LF ≈ {round(150 * rates['vivid'], 1)}c/roll)"
         elif any(w in nm_l for w in ("fire", "burning", "ignite")):
             reforge = f"Harvest Reforge Fire (50 Wild LF ≈ {round(50 * rates['wild'], 1)}c/roll)"
@@ -600,142 +1020,101 @@ def build_craft_guide(
             reforge = f"Harvest Reforge Caster (50 Primal LF ≈ {round(50 * rates['primal'], 1)}c/roll)"
         elif any(w in nm_l for w in ("attack", "sword", "axe", "claw", "dagger", "bow", "wand", "dual", "two handed", "mace", "staff")):
             reforge = f"Harvest Reforge Attack (50 Wild LF ≈ {round(50 * rates['wild'], 1)}c/roll)"
-        elif any(w in nm_l for w in ("speed", "trap", "mine", "projectile", "minion", "aura", "area", "flask")):
-            reforge = f"Alt + Aug + Regal (~{round(100 * rates['alt'], 1)}c per 100 Alts) or Harvest Reforge Speed/Life"
 
-        target_nots = "3 notables (2 front-loaded + 1 cheap back)" if "large" in size.lower() else ("2 meta notables" if "medium" in size.lower() else "1 high-demand notable (e.g. Energy From Naught / Enduring Composure)")
+        target_nots = (
+            "3 meta notables (2 front + 1 cheap back)"
+            if "large" in size.lower()
+            else ("2 synergistic meta notables" if "medium" in size.lower() else "1 meta notable (e.g. Energy From Naught / Enduring Composure)")
+        )
         steps = [
-            f"1) Buy an uncorrupted {size} base — ilvl 68+ for cheap notable rolling, or ilvl 84+ if aiming for T1 35% Increased Effect.",
+            f"1) Buy an uncorrupted {size} base — ilvl 68+ for cheap notable rolling, or ilvl 84+ for T1 35% Increased Effect.",
             f"2) Roll with {reforge} until you hit {target_nots}.",
-            "3) Price-check the rolled notable pair (use ⚡ Turnover first) and list via Instant Buyout — never over-invest Exalts unless the base + pair is 1+ div.",
+            "3) Price-check the rolled notable pair via Instant Buyout and list at the Fast Sell price for quick turnover.",
         ]
         tips = [
-            "For Medium 4–5p clusters, 4 passives and 5 passives take the exact same skill points — buy whichever base is cheaper!",
-            "Avoid rolling 9–12 passive Large bases unless ilvl 84+ specifically targeting 35% Increased Effect + T1 stats.",
+            "4-passive and 5-passive Medium clusters use the exact same skill points — buy whichever base is cheaper!",
+            "Avoid rolling 9–12 passive Large bases unless ilvl 84+ chasing 35% Effect + T1 stats.",
         ]
         est_note = f"Live mats: Alt {rates['alt']:.2f}c · Vivid {rates['vivid']:.2f}c · Wild {rates['wild']:.2f}c · Primal {rates['primal']:.2f}c"
 
-    # 2. SKILL GEMS
-    elif "gem" in cat_l or "support" in nm_l or any(v in var_l for v in ("20/20", "21/20", "21/23", "20/23")):
-        method = "Gem Leveling / GCP / Vaal & Temple"
+    elif "gem" in cat_l or "support" in nm_l or any(v in var_l for v in ("20/20", "21/20", "21/23")):
+        method = "Gem Leveling / GCP / Vaal & Lab"
         gcp20 = round(20 * rates["gcp"], 1)
         steps = [
-            f"1) Level 6 copies at once in your off-hand weapon swap (6-socket bow/2H or dual 3-socket weapons) while mapping normally.",
-            f"2) Quality to 20%: for Support Gems, vendor Lv.20 + 1 GCP ({rates['gcp']:.1f}c) for a 1/20 gem and re-level; for Active/Transfigured Gems, use 20 GCPs (~{gcp20}c) or Merciless/Uber Lab Divine Font.",
-            f"3) Profit step: sell clean 20/20s for steady cash, OR hit with Vaal Orbs ({rates['vaal']:.1f}c ea — ~12.5% for 21/20c) or Locus of Corruption (Double Corrupt for 21/23c jackpots).",
+            "1) Socket 6 copies in your off-hand weapon swap (6-socket bow/2H or dual 3-socket weapons) while mapping.",
+            f"2) Quality to 20%: vendor Support Lv.20 + 1 GCP ({rates['gcp']:.1f}c) → 1/20 & re-level, or use 20 GCP (~{gcp20}c) / Lab Font on Active gems.",
+            f"3) Sell clean 20/20s for guaranteed profit, or Vaal Orb ({rates['vaal']:.1f}c, ~12.5% for 21/20c) / Double Corrupt for 21/23c jackpots.",
         ]
-        if "of " in name.lower():
-            steps.insert(1, "1b) Transfigured Gem: buy cheap Lv.20/20% gems of the same colour and run Eternal Lab Divine Font ('Transform into a Transfigured Gem of the same colour') for high-value hits.")
-        tips = [
-            "Always check the 20/0 + 20 GCP cost vs 20/20 sell price before spending GCPs.",
-            "Double-corrupting (Doryani's Institute / Locus) only pays off when 21/23c sells for 4×+ the 20/20 gem cost.",
-        ]
-        est_note = f"Live mats: 20× GCP ≈ {gcp20}c ({rates['gcp']:.2f}c ea) · Vaal Orb ≈ {rates['vaal']:.2f}c"
+        tips = ["Always compare 20/0 + 20 GCP vs 20/20 sell price before spending GCPs."]
+        est_note = f"Live mats: 20× GCP ≈ {gcp20}c ({rates['gcp']:.2f}c ea) · Vaal {rates['vaal']:.2f}c"
 
-    # 3. ESSENCES
     elif "essence" in cat_l or "essence of" in nm_l:
-        method = "Harvest Essence Reroll & Bulk Flip"
+        method = "Harvest Essence Reroll & 3-to-1 Flip"
         reroll_c = round(30 * rates["primal"], 1)
         steps = [
-            f"1) Buy the cheapest Deafening Essences in bulk on Faustus Currency Exchange (often 2–5c each).",
-            f"2) Use Harvest 'Change a stack of Essences into a different type' (30 Primal Lifeforce ≈ {reroll_c}c per stack of 9!) to roll into high-value Essences (Woe, Scorn, Loathing, Zeal, Envy).",
-            "3) Also check 3× Shrieking → 1× Deafening vendor upgrade margin, then bulk-sell top essences for Divines on Faustus.",
+            "1) Buy the cheapest Deafening Essences in stacks of 9 on Faustus Currency Exchange.",
+            f"2) Harvest 'Change a stack of Essences' (30 Primal LF ≈ {reroll_c}c/stack of 9) into top Essences (Scorn, Woe, Zeal, Loathing, Envy).",
+            "3) Bulk-sell winning stacks on Faustus for instant Chaos/Divines.",
         ]
-        tips = [
-            "Always reroll full stacks of 9 Deafening Essences at once — the 30 Primal Lifeforce cost is per stack, making it super cheap per essence!",
-        ]
-        est_note = f"Live Harvest reroll: 30 Primal LF ≈ {reroll_c}c per stack of 9 · 1 div = {rates['divine']:.0f}c"
+        tips = ["Always reroll full stacks of 9 — Harvest charges 30 Lifeforce per stack, not per essence!"]
+        est_note = f"30 Primal LF ≈ {reroll_c}c/stack · 1 div = {rates['divine']:.0f}c"
 
-    # 4. FOSSILS
     elif "fossil" in cat_l or "fossil" in nm_l:
-        method = "Harvest Fossil Reroll & Faustus Bulk Flip"
+        method = "Harvest Fossil Reroll & Bulk Flip"
         reroll_c = round(30 * rates["wild"], 1)
         steps = [
-            "1) Buy cheap bulk Fossils (e.g. Scorched, Frigid, Metallic, Jagged) on Faustus.",
-            f"2) Harvest 'Change a stack of Fossils into a different type' (30 Wild Lifeforce ≈ {reroll_c}c per stack) to hit premium fossils (Dense, Shuddering, Sanctified, Faceted, Prismatic).",
-            "3) Sell high-velocity fossils in bulk stacks for Chaos or Divines on Faustus Currency Exchange.",
+            "1) Buy cheap bulk Fossils on Faustus Currency Exchange.",
+            f"2) Harvest 'Change a stack of Fossils' (30 Wild LF ≈ {reroll_c}c/stack) into Dense/Shuddering/Sanctified/Faceted.",
+            "3) Sell in bulk stacks for Divines on Faustus.",
         ]
-        tips = [
-            "Check ⚡ Turnover or Faustus spread — selling in Divine bulk stacks usually commands a 10–20% premium over single-chaos sales.",
-        ]
-        est_note = f"Live Harvest reroll: 30 Wild LF ≈ {reroll_c}c/stack · 1 div = {rates['divine']:.0f}c"
+        tips = ["Selling full stacks for Divines commands a 10–20% bulk premium."]
+        est_note = f"30 Wild LF ≈ {reroll_c}c/stack · 1 div = {rates['divine']:.0f}c"
 
-    # 5. DELIRIUM ORBS
     elif "delirium" in cat_l or "delirium orb" in nm_l:
         method = "Harvest Delirium Orb Reroll"
         reroll_c = round(30 * rates["primal"], 1)
         steps = [
-            "1) Buy the cheapest Delirium Orbs in bulk on Faustus Currency Exchange.",
-            f"2) Harvest 'Change a stack of Delirium Orbs' (30 Primal LF ≈ {reroll_c}c per stack of 10) until you hit high-demand Orbs (Fine, Skittering, Diviner's, Foreboding, Timeless).",
-            "3) Relist winners on Faustus for instant Divine/Chaos liquidity.",
+            "1) Buy cheap Delirium Orbs in stacks of 10 on Faustus.",
+            f"2) Harvest reroll stacks (30 Primal LF ≈ {reroll_c}c/stack of 10) into Fine/Skittering/Diviner's/Foreboding.",
+            "3) List winners on Faustus for instant turnover.",
         ]
-        tips = [
-            "Reroll in full stacks of 10 so the Lifeforce cost is tiny per orb.",
-        ]
-        est_note = f"Live Harvest reroll: 30 Primal LF ≈ {reroll_c}c per stack of 10"
+        tips = ["Reroll in full stacks of 10 to minimize Lifeforce cost per orb."]
+        est_note = f"30 Primal LF ≈ {reroll_c}c/stack"
 
-    # 6. OILS
     elif "oil" in cat_l or nm_l.endswith(" oil"):
         method = "3-to-1 Oil Upgrade & Faustus Spread"
         steps = [
-            "1) Check if 3× of the tier below costs less than 1× of this Oil on Faustus (e.g. 3× Black → Opalescent, 3× Opalescent → Silver, 3× Silver → Golden).",
-            "2) Buy the cheaper tier in bulk via Faustus Buy Orders, vendor 3-to-1 to upgrade, and sell the higher tier via Sell Orders.",
-            "3) Or farm Blight / Blight-Ravaged maps with Oil Extractors on anointed rings/amulets.",
+            "1) Check if 3× of the tier below is cheaper than 1× of this Oil on Faustus.",
+            "2) Buy the cheaper tier via Faustus Buy Orders, vendor 3-to-1, and list the upgraded Oil via Sell Orders.",
+            "3) Or farm Blight maps with Oil Extractors.",
         ]
-        tips = [
-            "Silver and Golden Oils spike fast whenever popular endgame anoints trend — always check the 7d trend before stocking up.",
-        ]
+        tips = ["Silver and Golden Oils move fast whenever meta anoints trend."]
         est_note = f"1 div = {rates['divine']:.0f}c"
 
-    # 7. UNIQUE FLASKS / JEWELS / GEAR
     elif "unique" in cat_l or "flask" in cat_l:
-        method = "Roll-Range Flipping & Vaal Implicit Gambling"
+        method = "Roll-Range Flipping & Vaal Implicits"
         steps = [
-            f"1) Click ⚡ Turnover first to verify cheapest Instant Buyout listings for {name} are moving quickly (<2h median age).",
-            "2) Filter Trade for high key-roll percentages (top 15–20% rolls) priced near the base floor — players routinely underprice well-rolled uniques.",
-            f"3) Optional Vaal flip: for cheap, high-demand uniques (flasks excluded — never Vaal flasks!), buy well-rolled copies and Vaal Orb ({rates['vaal']:.1f}c) for jackpot implicits (Corrupted Blood immune on jewels, +1 Gems/Curse on gear).",
+            f"1) Click ⚡ Turnover to verify Instant Buyout listings for {name} are moving (<2h median age).",
+            "2) Snipe top 15–20% roll copies listed near floor price and relist at the High Roll price.",
+            f"3) For cheap meta non-flask uniques, Vaal Orb ({rates['vaal']:.1f}c) for jackpot implicits (Corrupted Blood immune, +1 Gems).",
         ]
-        tips = [
-            "For Unique Flasks, check Instilling Orb enchant ('Used when Charges reach full') + 20% Quality — enchanted 20%q copies often sell 20–40% faster.",
-        ]
-        est_note = f"Live mats: Vaal Orb {rates['vaal']:.2f}c · 1 div = {rates['divine']:.0f}c"
+        tips = ["Never Vaal flasks — instead enchant 20%q Unique Flasks with Instilling Orbs ('Used when Charges reach full') for 20–40% faster sales."]
+        est_note = f"Vaal {rates['vaal']:.2f}c · 1 div = {rates['divine']:.0f}c"
 
-    # 8. DIVINATION CARDS / FRAGMENTS / CURRENCY / TATTOOS / OMENS / GENERAL
     else:
-        method = "Faustus Spread Flipping & Bulk Arbitrage"
+        method = "Faustus Spread Flipping & Bulk Farming"
         steps = [
-            f"1) Open Faustus Currency Exchange in-game and check the live Buy Order vs Sell Order spread on {name}.",
-            "2) Place a Chaos Buy Order just above the top buyer (to fill passively while mapping), then list your stack for Divines (or higher Chaos) via Sell Order.",
-            "3) For Divination Cards, check whether a full set's reward (e.g. Divine/Unique/Gem) trades higher than the sum of individual cards — or flip high-volume single cards via spread.",
+            f"1) Check Faustus Currency Exchange Buy Order vs Sell Order spread on {name}.",
+            "2) Place a Chaos Buy Order just above top buyer (fills passively while you map), then list for Divines or higher Chaos.",
+            "3) Or target-farm this mechanic directly — high Faustus volume guarantees instant cashout.",
         ]
         tips = [
-            "Items marked 🔥 Blazing Vol fill Buy/Sell orders on Faustus in minutes with zero player-to-player whispers!",
-            "Avoid putting more than ~25% of your liquid Chaos into a single spiking item in case the spike cools off.",
+            "🔥 Blazing Vol items cash out on Faustus in minutes with zero whispers!",
+            "Keep at most ~25% of your bankroll in any single flip so you stay liquid.",
         ]
         est_note = f"1 div = {rates['divine']:.0f}c"
 
-    # Compute suggested listing price bands from live Covens market price
-    list_pricing: dict[str, Any] = {}
-    if chaos is not None and chaos > 0:
-        div_c = max(1.0, rates["divine"])
-
-        def _fmt_price(c_val: float) -> str:
-            if c_val >= div_c * 0.85:
-                return f"{round(c_val / div_c, 2)} div (~{int(round(c_val))}c)"
-            if c_val >= 10:
-                return f"{int(round(c_val))}c"
-            return f"{round(c_val, 1)}c"
-
-        fast_c = max(1.0, chaos * 0.94)
-        mkt_c = chaos
-        prem_c = chaos * 1.15
-        max_craft_c = max(1.0, chaos * 0.65)
-        list_pricing = {
-            "fast_sell": _fmt_price(fast_c),
-            "market": _fmt_price(mkt_c),
-            "premium": _fmt_price(prem_c),
-            "max_craft_cost": _fmt_price(max_craft_c),
-        }
+    list_pricing = _make_list_pricing(chaos, rates["divine"]) if (chaos is not None and chaos > 0) else {}
 
     return {
         "ok": True,
@@ -756,7 +1135,7 @@ def check_my_listings(
     league: str = "Covens",
     status: str = "any",
 ) -> dict[str, Any]:
-    """On-demand public seller listing checker & automatic sold-item detector (from poe-craft-radar)."""
+    """On-demand public seller listing checker & automatic sold-item detector."""
     acct = account.strip()
     if not acct:
         raise ValueError("PoE account name is required (e.g. Boxicorn#5753)")
@@ -764,20 +1143,13 @@ def check_my_listings(
     payload = {
         "query": {
             "status": {"option": status},
-            "filters": {
-                "trade_filters": {
-                    "filters": {
-                        "account": {"input": acct},
-                    }
-                }
-            },
+            "filters": {"trade_filters": {"filters": {"account": {"input": acct}}}},
         },
         "sort": {"price": "asc"},
     }
     res = search_trade(payload, game=game, league=league, max_results=20)
     listings = res.get("listings") or []
 
-    # Load previous snapshot to detect disappeared (likely sold!) items
     ensure_dirs()
     prev_map: dict[str, dict[str, Any]] = {}
     if LISTINGS_SNAPSHOT_FILE.is_file():
@@ -804,7 +1176,6 @@ def check_my_listings(
             cur_map[lid] = entry
         items_out.append(entry)
 
-    # Items present in previous snapshot but gone now -> likely sold!
     likely_sold = [v for k, v in prev_map.items() if k not in cur_map]
 
     try:

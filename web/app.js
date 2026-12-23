@@ -1934,8 +1934,15 @@
       showToast("Notes saved to notes.md!");
     });
 
-    /* ===================== DYNAMIC TRADE RADAR (ON-DEMAND) ===================== */
-    let radarMode = "fastest";
+    /* ===================== DYNAMIC PROFIT & ROI RADAR (ON-DEMAND) ===================== */
+    let radarMethod = "all";
+
+    function fmtChaosShort(c, divC) {
+      const n = Number(c || 0);
+      if (divC && n >= divC * 0.85) return `${(n / divC).toFixed(2)}d`;
+      if (n >= 10) return `${Math.round(n)}c`;
+      return `${n.toFixed(1)}c`;
+    }
 
     function renderTurnoverBox(container, res) {
       const priceTxt =
@@ -1952,166 +1959,193 @@
       container.classList.remove("hidden");
     }
 
+    function buildGuideHtml(it) {
+      const lp = it.list_pricing || {};
+      const priceHtml = lp.market
+        ? `<div class="radar-list-price">
+            <span>💰 <strong>Fast Sell:</strong> ${escapeHtml(lp.fast_sell)}</span>
+            <span>· <strong>Market:</strong> ${escapeHtml(lp.market)}</span>
+            <span>· <strong>High Roll / Bulk:</strong> ${escapeHtml(lp.premium)}</span>
+            <span class="muted">(Target cost ≤ ${escapeHtml(lp.max_craft_cost)})</span>
+          </div>`
+        : "";
+      return `
+        <div class="radar-guide-box">
+          <div class="radar-guide-head">🛠 Step-by-Step Guide (${escapeHtml(it.category || "Profit Play")})</div>
+          ${priceHtml}
+          ${(it.steps || []).map((s) => `<div class="radar-guide-step">${escapeHtml(s)}</div>`).join("")}
+          ${(it.tips || []).map((t) => `<div class="radar-guide-tip">💡 ${escapeHtml(t)}</div>`).join("")}
+          ${it.est_note ? `<div class="muted" style="font-size:10.5px;">${escapeHtml(it.est_note)}</div>` : ""}
+        </div>
+      `;
+    }
+
+    function buildRadarOpportunityCard(it, league, divC, isSpotlight, rankNum) {
+      const card = document.createElement("div");
+      card.className = `radar-card ${it.velocity_tier || "moderate"}${isSpotlight ? " spotlight" : ""}`;
+
+      const effLabel = it.effort === "low" ? "😌 Low" : it.effort === "high" ? "🔥 High" : "⚙ Med";
+      const velBadge =
+        it.velocity_tier === "blazing"
+          ? `<span class="radar-pill hot">🔥 ${escapeHtml(it.velocity_label || "Blazing")}</span>`
+          : it.velocity_tier === "fast"
+          ? `<span class="radar-pill up">⚡ ${escapeHtml(it.velocity_label || "Fast")}</span>`
+          : `<span class="radar-pill">${escapeHtml(it.velocity_label || "Moderate")}</span>`;
+
+      const chg = Number(it.change_7d || 0);
+      const chgCls = chg > 0 ? "up" : chg < 0 ? "down" : "";
+      const chgSign = chg > 0 ? "+" : "";
+
+      card.innerHTML = `
+        <div class="radar-top">
+          <div class="radar-name">${isSpotlight ? `🏆 #${rankNum} ` : `#${rankNum} `}${escapeHtml(it.name)}</div>
+          <div class="radar-price">+${escapeHtml(fmtChaosShort(it.profit, divC))}</div>
+        </div>
+        <div class="radar-badges">
+          <span class="radar-pill">${escapeHtml(it.category || "")}</span>
+          <span class="radar-pill">${effLabel}</span>
+          ${velBadge}
+          ${chg !== 0 ? `<span class="radar-pill ${chgCls}">${chgSign}${chg}% 7d</span>` : ""}
+        </div>
+        <div class="radar-metrics-grid">
+          <div class="radar-metric"><div class="radar-metric-lbl">Input</div><div class="radar-metric-val">${escapeHtml(fmtChaosShort(it.input_cost, divC))}</div></div>
+          <div class="radar-metric"><div class="radar-metric-lbl">Sell</div><div class="radar-metric-val">${escapeHtml(fmtChaosShort(it.sell_price, divC))}</div></div>
+          <div class="radar-metric"><div class="radar-metric-lbl">Profit</div><div class="radar-metric-val profit">+${escapeHtml(fmtChaosShort(it.profit, divC))}</div></div>
+          <div class="radar-metric"><div class="radar-metric-lbl">ROI</div><div class="radar-metric-val roi">+${Math.round(Number(it.roi_pct || 0))}%</div></div>
+        </div>
+        <div class="radar-details">${escapeHtml(it.summary || "")}</div>
+        <div class="radar-actions">
+          <button type="button" class="mini-btn gold r-guide-btn">${isSpotlight ? "▾ Hide Guide" : "🛠 Craft Guide"}</button>
+          <button type="button" class="mini-btn r-turn-btn">⚡ Turnover</button>
+          <button type="button" class="mini-btn r-trade-btn">⚖ Trade</button>
+          <button type="button" class="mini-btn ghost r-ai-btn">🤖 Ask AI</button>
+        </div>
+        <div class="r-turn-out hidden"></div>
+        <div class="r-guide-out${isSpotlight ? "" : " hidden"}">${isSpotlight ? buildGuideHtml(it) : ""}</div>
+      `;
+
+      const searchTerm = it.search_term || it.name;
+      const probeMeta = it.probe_meta || {};
+      const turnOut = card.querySelector(".r-turn-out");
+      const guideOut = card.querySelector(".r-guide-out");
+
+      card.querySelector(".r-guide-btn").addEventListener("click", (ev) => {
+        const btn = ev.currentTarget;
+        const opening = guideOut.classList.contains("hidden");
+        if (opening && !guideOut.innerHTML) {
+          guideOut.innerHTML = buildGuideHtml(it);
+        }
+        guideOut.classList.toggle("hidden", !opening);
+        btn.textContent = opening ? "▾ Hide Guide" : "🛠 Craft Guide";
+      });
+
+      card.querySelector(".r-turn-btn").addEventListener("click", async (ev) => {
+        const btn = ev.currentTarget;
+        btn.disabled = true;
+        btn.textContent = "Probing...";
+        try {
+          const res = await api("/api/radar/turnover", {
+            method: "POST",
+            body: {
+              term: searchTerm,
+              league,
+              game: state.config?.game || "poe1",
+              gem_level: probeMeta.gem_level || null,
+              gem_quality: probeMeta.gem_quality || null,
+            },
+          });
+          renderTurnoverBox(turnOut, res);
+        } catch (err) {
+          turnOut.innerHTML = `<div class="toast error">${escapeHtml(err.message)}</div>`;
+          turnOut.classList.remove("hidden");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "⚡ Turnover";
+        }
+      });
+
+      card.querySelector(".r-trade-btn").addEventListener("click", async () => {
+        try {
+          const res = await api("/api/radar/turnover", {
+            method: "POST",
+            body: {
+              term: searchTerm,
+              league,
+              game: state.config?.game || "poe1",
+              gem_level: probeMeta.gem_level || null,
+              gem_quality: probeMeta.gem_quality || null,
+            },
+          });
+          if (res.trade_url) {
+            window.open(res.trade_url, "_blank", "noopener");
+          } else {
+            showToast("No live Instant Buyout listings found.");
+          }
+        } catch (err) {
+          showToast(err.message, 3500);
+        }
+      });
+
+      card.querySelector(".r-ai-btn").addEventListener("click", () => {
+        switchTab("chat");
+        $("chatInput").value = `Walk me through executing "${it.name}" in ${league} (input ~${it.input_cost}c -> sell ~${it.sell_price}c, +${Math.round(it.roi_pct || 0)}% ROI). Any traps or faster alternatives right now?`;
+        $("chatInput").focus();
+      });
+
+      return card;
+    }
+
     async function runRadarScan(forceRefresh = false) {
       const area = $("radarResultsArea");
       const league = $("leagueSelect")?.value || state.config?.league || "Covens";
-      const category = $("radarCatSelect")?.value || "all";
-      const minC = $("radarMinC")?.value || "5";
-      const maxC = $("radarMaxC")?.value || "500";
-      area.innerHTML = `<div class="card"><span class="thinking-dots">Scanning live ${escapeHtml(league)} market (${escapeHtml(radarMode)})...</span></div>`;
+      const effort = $("radarEffortSelect")?.value || "all";
+      const sortBy = $("radarSortSelect")?.value || "score";
+      const minC = $("radarMinC")?.value || "2";
+      const maxC = $("radarMaxC")?.value || "5000";
+      area.innerHTML = `<div class="card"><span class="thinking-dots">Scanning live ${escapeHtml(league)} economy for top ROI &amp; fast-selling plays...</span></div>`;
       try {
         const qs = new URLSearchParams({
           league,
-          mode: radarMode,
-          category,
+          method: radarMethod,
+          effort,
+          sort: sortBy,
           min_c: minC,
           max_c: maxC,
-          limit: "30",
+          limit: "35",
           refresh: forceRefresh ? "1" : "0",
         });
         const data = await api(`/api/radar/scan?${qs.toString()}`);
+        const divC = data.divine_chaos || 225;
         if ($("radarMetaBadge")) {
-          $("radarMetaBadge").textContent = `${data.league} · 1 div = ${data.divine_chaos}c · ${data.total_matches} found`;
+          $("radarMetaBadge").textContent = `${data.league} · 1 div = ${divC}c · ${data.total_matches} plays`;
         }
-        const items = data.items || [];
-        if (!items.length) {
-          area.innerHTML = `<div class="card"><span class="muted">No matching items in ${escapeHtml(minC)}–${escapeHtml(maxC)}c. Try widening your Chaos range or switching category to All.</span></div>`;
+        const top3 = data.top3 || [];
+        const rest = data.items || [];
+        if (!top3.length && !rest.length) {
+          area.innerHTML = `<div class="card"><span class="muted">No plays matched ${escapeHtml(minC)}–${escapeHtml(maxC)}c (${escapeHtml(radarMethod)} / ${escapeHtml(effort)}). Try widening your budget or switching Method/Effort to All.</span></div>`;
           return;
         }
         area.innerHTML = "";
-        for (const it of items) {
-          const card = document.createElement("div");
-          card.className = `radar-card ${it.velocity_tier || "moderate"}`;
-          const priceStr =
-            it.divine && it.divine >= 0.85
-              ? `${it.chaos}c (${it.divine} div)`
-              : `${it.chaos}c`;
-          const chg = Number(it.change_7d || 0);
-          const chgCls = chg > 0 ? "up" : chg < 0 ? "down" : "";
-          const chgSign = chg > 0 ? "+" : "";
-          const velPill =
-            it.velocity_tier === "blazing"
-              ? '<span class="radar-pill hot">🔥 Blazing Vol</span>'
-              : it.velocity_tier === "fast"
-              ? '<span class="radar-pill up">⚡ Fast</span>'
-              : "";
 
-          card.innerHTML = `
-            <div class="radar-top">
-              <div class="radar-name">${escapeHtml(it.name)}</div>
-              <div class="radar-price">${escapeHtml(priceStr)}</div>
-            </div>
-            <div class="radar-badges">
-              <span class="radar-pill">${escapeHtml(it.category || "")}</span>
-              ${velPill}
-              ${chg !== 0 ? `<span class="radar-pill ${chgCls}">${chgSign}${chg}% 7d</span>` : ""}
-              ${it.est_profit ? `<span class="radar-pill up">+${Math.round(it.est_profit)}c est</span>` : ""}
-            </div>
-            <div class="radar-details">${escapeHtml(it.details || "")}</div>
-            <div class="radar-actions">
-              <button type="button" class="mini-btn gold r-turn-btn">⚡ Turnover</button>
-              <button type="button" class="mini-btn r-guide-btn">🛠 Craft Guide</button>
-              <button type="button" class="mini-btn r-trade-btn">⚖ Trade</button>
-              <button type="button" class="mini-btn ghost r-ai-btn">🤖 Ask AI</button>
-            </div>
-            <div class="r-turn-out hidden"></div>
-            <div class="r-guide-out hidden"></div>
-          `;
-
-          const searchTerm = it.base_type && it.category === "Hot Cluster Base" ? it.base_type : it.name;
-          const turnOut = card.querySelector(".r-turn-out");
-          const guideOut = card.querySelector(".r-guide-out");
-
-          card.querySelector(".r-guide-btn").addEventListener("click", async (ev) => {
-            const btn = ev.currentTarget;
-            if (!guideOut.classList.contains("hidden") && guideOut.innerHTML) {
-              guideOut.classList.add("hidden");
-              return;
-            }
-            btn.disabled = true;
-            btn.textContent = "Loading...";
-            try {
-              const g = await api("/api/radar/guide", {
-                method: "POST",
-                body: {
-                  name: it.name,
-                  category: it.category || "",
-                  base_type: it.base_type || "",
-                  variant: it.variant || "",
-                  details: it.details || "",
-                  chaos: it.chaos,
-                  league,
-                },
-              });
-              const lp = g.list_pricing || {};
-              const priceHtml = lp.market
-                ? `<div class="radar-list-price">
-                    <span>💰 <strong>Fast Sell:</strong> ${escapeHtml(lp.fast_sell)}</span>
-                    <span>· <strong>Market:</strong> ${escapeHtml(lp.market)}</span>
-                    <span>· <strong>High Roll / Bulk:</strong> ${escapeHtml(lp.premium)}</span>
-                    <span class="muted">(Aim craft cost ≤ ${escapeHtml(lp.max_craft_cost)})</span>
-                  </div>`
-                : "";
-              guideOut.innerHTML = `
-                <div class="radar-guide-box">
-                  <div class="radar-guide-head">🛠 ${escapeHtml(g.method || "Craft / Flip Guide")}</div>
-                  ${priceHtml}
-                  ${(g.steps || []).map((s) => `<div class="radar-guide-step">${escapeHtml(s)}</div>`).join("")}
-                  ${(g.tips || []).map((t) => `<div class="radar-guide-tip">💡 ${escapeHtml(t)}</div>`).join("")}
-                  ${g.est_note ? `<div class="muted" style="font-size:10.5px;">${escapeHtml(g.est_note)}</div>` : ""}
-                </div>
-              `;
-              guideOut.classList.remove("hidden");
-            } catch (err) {
-              guideOut.innerHTML = `<div class="toast error">${escapeHtml(err.message)}</div>`;
-              guideOut.classList.remove("hidden");
-            } finally {
-              btn.disabled = false;
-              btn.textContent = "🛠 Craft Guide";
-            }
+        if (top3.length) {
+          const hTop = document.createElement("div");
+          hTop.className = "radar-section-label";
+          hTop.textContent = "🏆 Top 3 Best Right Now";
+          area.appendChild(hTop);
+          top3.forEach((it, idx) => {
+            area.appendChild(buildRadarOpportunityCard(it, league, divC, true, idx + 1));
           });
-          card.querySelector(".r-turn-btn").addEventListener("click", async (ev) => {
-            const btn = ev.currentTarget;
-            btn.disabled = true;
-            btn.textContent = "Probing...";
-            try {
-              const res = await api("/api/radar/turnover", {
-                method: "POST",
-                body: { term: searchTerm, league, game: state.config?.game || "poe1" },
-              });
-              renderTurnoverBox(turnOut, res);
-            } catch (err) {
-              turnOut.innerHTML = `<div class="toast error">${escapeHtml(err.message)}</div>`;
-              turnOut.classList.remove("hidden");
-            } finally {
-              btn.disabled = false;
-              btn.textContent = "⚡ Turnover";
-            }
-          });
+        }
 
-          card.querySelector(".r-trade-btn").addEventListener("click", async () => {
-            try {
-              const res = await api("/api/radar/turnover", {
-                method: "POST",
-                body: { term: searchTerm, league, game: state.config?.game || "poe1" },
-              });
-              if (res.trade_url) {
-                window.open(res.trade_url, "_blank", "noopener");
-              } else {
-                showToast("No live listings found.");
-              }
-            } catch (err) {
-              showToast(err.message, 3500);
-            }
+        if (rest.length) {
+          const hRest = document.createElement("div");
+          hRest.className = "radar-section-label";
+          hRest.style.marginTop = "6px";
+          hRest.textContent = `📊 All Ranked Plays (${rest.length} more)`;
+          area.appendChild(hRest);
+          rest.forEach((it, idx) => {
+            area.appendChild(buildRadarOpportunityCard(it, league, divC, false, top3.length + idx + 1));
           });
-
-          card.querySelector(".r-ai-btn").addEventListener("click", () => {
-            switchTab("chat");
-            $("chatInput").value = `Trade Radar spotted "${it.name}" (${priceStr}, ${it.details || it.category}) in ${league}. How fast does this actually sell and what's the best way to farm, flip, or profit-craft it right now?`;
-            $("chatInput").focus();
-          });
-
-          area.appendChild(card);
         }
       } catch (err) {
         area.innerHTML = `<div class="card"><div class="toast error">${escapeHtml(err.message)}</div></div>`;
@@ -2168,13 +2202,21 @@
       }
     }
 
-    document.querySelectorAll(".radar-mode-btn").forEach((btn) => {
+    document.querySelectorAll(".radar-method-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        radarMode = btn.dataset.radarmode;
-        document.querySelectorAll(".radar-mode-btn").forEach((b) => b.classList.toggle("active", b === btn));
-        const isSales = radarMode === "sales";
+        radarMethod = btn.dataset.method;
+        document.querySelectorAll(".radar-method-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        const isSales = radarMethod === "sales";
         $("radarMarketControls")?.classList.toggle("hidden", isSales);
         $("radarSalesControls")?.classList.toggle("hidden", !isSales);
+      });
+    });
+
+    document.querySelectorAll(".radar-preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".radar-preset-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        if ($("radarMinC")) $("radarMinC").value = btn.dataset.min || "2";
+        if ($("radarMaxC")) $("radarMaxC").value = btn.dataset.max || "5000";
       });
     });
 

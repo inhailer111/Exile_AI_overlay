@@ -62,7 +62,13 @@ from exile_ai.pob_local import (
 )
 from exile_ai.pob_tree import get_tree_geometry
 from exile_ai.poe_ninja import lookup_ninja_price
-from exile_ai.trade_radar import build_craft_guide, check_my_listings, probe_live_turnover, scan_market
+from exile_ai.trade_radar import (
+    build_craft_guide,
+    check_my_listings,
+    probe_live_turnover,
+    scan_market,
+    scan_profit_playbook,
+)
 from exile_ai.poe_trade import (
     TradeError,
     build_trade_query,
@@ -297,8 +303,9 @@ class ExileHandler(BaseHTTPRequestHandler):
         if path == "/api/radar/scan":
             cfg = load_config()
             league = (qs.get("league") or [cfg.get("league", "Covens")])[0]
-            mode = (qs.get("mode") or ["fastest"])[0]
-            category = (qs.get("category") or ["all"])[0]
+            method = (qs.get("method") or ["all"])[0]
+            effort = (qs.get("effort") or ["all"])[0]
+            sort_by = (qs.get("sort") or ["score"])[0]
             try:
                 min_c = float((qs.get("min_c") or ["2"])[0])
             except ValueError:
@@ -308,17 +315,18 @@ class ExileHandler(BaseHTTPRequestHandler):
             except ValueError:
                 max_c = 5000.0
             try:
-                limit = max(5, min(60, int((qs.get("limit") or ["30"])[0])))
+                limit = max(5, min(60, int((qs.get("limit") or ["40"])[0])))
             except ValueError:
-                limit = 30
+                limit = 40
             refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
             try:
-                res = scan_market(
+                res = scan_profit_playbook(
                     league=league,
-                    mode=mode,
-                    category=category,
-                    min_chaos=min_c,
-                    max_chaos=max_c,
+                    method=method,
+                    effort=effort,
+                    min_budget=min_c,
+                    max_budget=max_c,
+                    sort_by=sort_by,
                     limit=limit,
                     force_refresh=refresh,
                 )
@@ -670,8 +678,17 @@ class ExileHandler(BaseHTTPRequestHandler):
             game = str(body.get("game") or cfg.get("game", "poe1"))
             league = str(body.get("league") or cfg.get("league", "Covens"))
             status = str(body.get("status") or "securable")
+            gem_level = body.get("gem_level")
+            gem_quality = body.get("gem_quality")
             try:
-                res = probe_live_turnover(term=term, game=game, league=league, status=status)
+                res = probe_live_turnover(
+                    term=term,
+                    game=game,
+                    league=league,
+                    status=status,
+                    gem_level=int(gem_level) if gem_level else None,
+                    gem_quality=int(gem_quality) if gem_quality else None,
+                )
                 self._send_json(HTTPStatus.OK, res)
             except TradeError as exc:
                 self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})

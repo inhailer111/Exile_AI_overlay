@@ -402,55 +402,65 @@
       </div>
     </section>
 
-    <!-- ===================== TAB 5: DYNAMIC TRADE RADAR ===================== -->
+    <!-- ===================== TAB 5: DYNAMIC PROFIT & ROI RADAR ===================== -->
     <section id="tab-radar" class="tab-panel">
       <div class="scroll-pane">
         <div class="card form-grid">
           <div class="card-head">
-            <span>Dynamic Trade Radar</span>
-            <span id="radarMetaBadge" class="muted">On-demand · zero polling</span>
+            <span>Profit &amp; ROI Radar</span>
+            <span id="radarMetaBadge" class="muted">On-demand · starts at 2c</span>
           </div>
 
-          <div class="pob-subtabs" role="tablist">
-            <button type="button" class="pob-subtab radar-mode-btn active" data-radarmode="fastest">🔥 Fastest</button>
-            <button type="button" class="pob-subtab radar-mode-btn" data-radarmode="spikes">📈 Spikes</button>
-            <button type="button" class="pob-subtab radar-mode-btn" data-radarmode="flips">💎 Live Flips</button>
-            <button type="button" class="pob-subtab radar-mode-btn" data-radarmode="sales">💰 My Sales</button>
+          <!-- Method Tabs -->
+          <div class="pob-subtabs" role="tablist" style="flex-wrap:wrap;">
+            <button type="button" class="pob-subtab radar-method-btn active" data-method="all">🏆 All</button>
+            <button type="button" class="pob-subtab radar-method-btn" data-method="arbitrage">🔄 Arbitrage</button>
+            <button type="button" class="pob-subtab radar-method-btn" data-method="craft">🛠 Craft</button>
+            <button type="button" class="pob-subtab radar-method-btn" data-method="gems">💎 Gems</button>
+            <button type="button" class="pob-subtab radar-method-btn" data-method="farm">🗺 Farm/Fast</button>
+            <button type="button" class="pob-subtab radar-method-btn" data-method="sales">💰 My Sales</button>
           </div>
 
-          <!-- Market Scan Controls (Fastest / Spikes / Live Flips) -->
+          <!-- Playbook Filter Controls -->
           <div id="radarMarketControls" class="form-grid">
             <div class="field-row-2">
               <div class="field">
-                <label for="radarCatSelect">Category</label>
-                <select id="radarCatSelect">
-                  <option value="all">All Categories</option>
-                  <option value="Currency">Currency</option>
-                  <option value="Fragment">Fragments</option>
-                  <option value="Essence">Essences</option>
-                  <option value="Fossil">Fossils</option>
-                  <option value="Oil">Oils</option>
-                  <option value="DeliriumOrb">Delirium Orbs</option>
-                  <option value="DivinationCard">Divination Cards</option>
-                  <option value="Tattoo">Tattoos</option>
-                  <option value="Omen">Omens</option>
-                  <option value="SkillGem">Skill Gems</option>
-                  <option value="ClusterJewel">Cluster Jewels</option>
-                  <option value="UniqueFlask">Unique Flasks</option>
-                  <option value="UniqueJewel">Unique Jewels</option>
+                <label for="radarEffortSelect">Effort Level</label>
+                <select id="radarEffortSelect">
+                  <option value="all">All Effort (Low / Med / High)</option>
+                  <option value="low">😌 Low / Chill (GFN Best)</option>
+                  <option value="medium">⚙ Medium (Alt-Regal / Vaal)</option>
+                  <option value="high">🔥 High / Deep Crafting</option>
                 </select>
               </div>
               <div class="field">
-                <label>Chaos Range (Min / Max)</label>
-                <div class="inline-field">
-                  <input id="radarMinC" type="number" min="0" step="1" value="5" placeholder="Min c" />
-                  <input id="radarMaxC" type="number" min="1" step="1" value="500" placeholder="Max c" />
-                </div>
+                <label for="radarSortSelect">Rank By</label>
+                <select id="radarSortSelect">
+                  <option value="score">🏆 Best Overall (Profit × ROI × Speed)</option>
+                  <option value="profit">💵 Highest Net Profit (c)</option>
+                  <option value="roi">📈 Highest ROI %</option>
+                  <option value="speed">⚡ Fastest Selling</option>
+                </select>
               </div>
             </div>
+
+            <div class="field">
+              <label>Working Budget (Min / Max Chaos — starts at 2c!)</label>
+              <div class="radar-presets">
+                <button type="button" class="mini-btn radar-preset-btn" data-min="2" data-max="50">2–50c</button>
+                <button type="button" class="mini-btn radar-preset-btn" data-min="50" data-max="250">50–250c</button>
+                <button type="button" class="mini-btn radar-preset-btn" data-min="200" data-max="1200">1–5 Div</button>
+                <button type="button" class="mini-btn radar-preset-btn active" data-min="2" data-max="5000">All (2c+)</button>
+              </div>
+              <div class="inline-field" style="margin-top:4px;">
+                <input id="radarMinC" type="number" min="2" step="1" value="2" placeholder="Min c (2+)" />
+                <input id="radarMaxC" type="number" min="2" step="1" value="5000" placeholder="Max c" />
+              </div>
+            </div>
+
             <div class="row-actions">
-              <button type="button" id="radarScanBtn" class="primary-btn">Scan Live Market</button>
-              <button type="button" id="radarRefreshBtn" class="secondary-btn" title="Force fresh poe.ninja fetch">Force Fresh</button>
+              <button type="button" id="radarScanBtn" class="primary-btn">Scan Live Profit</button>
+              <button type="button" id="radarRefreshBtn" class="secondary-btn" title="Bypass 10m cache and pull fresh live prices">Force Fresh</button>
             </div>
           </div>
 
@@ -480,10 +490,10 @@
           <div id="radarProbeResult" class="hidden"></div>
         </form>
 
-        <!-- Dynamic Scan Results -->
+        <!-- Dynamic Playbook Results (Top 3 Spotlight + Ranked List) -->
         <div id="radarResultsArea" class="radar-list">
           <div class="card">
-            <span class="muted">Click <strong>Scan Live Market</strong> whenever you want a live velocity scan — zero static recipes and zero background polling.</span>
+            <span class="muted">Pick your budget (starting at <strong>2c</strong>) and click <strong>Scan Live Profit</strong> for your Top 3 "Best Right Now" plays + full ROI list — zero static recipes and zero 24/7 polling.</span>
           </div>
         </div>
       </div>
