@@ -45,6 +45,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "hotkey_pricecheck": "F8",
     "hotkey_hud": "F9",
     "hotkey_chat": "F10",
+    "poe_account": "",
 }
 
 
@@ -139,6 +140,7 @@ def get_public_config() -> dict[str, Any]:
         "hotkey_pricecheck": cfg.get("hotkey_pricecheck", DEFAULT_CONFIG["hotkey_pricecheck"]),
         "hotkey_hud": cfg.get("hotkey_hud", DEFAULT_CONFIG["hotkey_hud"]),
         "hotkey_chat": cfg.get("hotkey_chat", DEFAULT_CONFIG["hotkey_chat"]),
+        "poe_account": cfg.get("poe_account", DEFAULT_CONFIG["poe_account"]),
     }
 
 

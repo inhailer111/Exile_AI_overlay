@@ -62,6 +62,7 @@ from exile_ai.pob_local import (
 )
 from exile_ai.pob_tree import get_tree_geometry
 from exile_ai.poe_ninja import lookup_ninja_price
+from exile_ai.trade_radar import check_my_listings, probe_live_turnover, scan_market
 from exile_ai.poe_trade import (
     TradeError,
     build_trade_query,
@@ -291,6 +292,39 @@ class ExileHandler(BaseHTTPRequestHandler):
             q = (qs.get("q") or [""])[0].strip()
             league = (qs.get("league") or [load_config().get("league", "Covens")])[0]
             self._send_json(HTTPStatus.OK, lookup_ninja_price(q, league=league))
+            return
+
+        if path == "/api/radar/scan":
+            cfg = load_config()
+            league = (qs.get("league") or [cfg.get("league", "Covens")])[0]
+            mode = (qs.get("mode") or ["fastest"])[0]
+            category = (qs.get("category") or ["all"])[0]
+            try:
+                min_c = float((qs.get("min_c") or ["2"])[0])
+            except ValueError:
+                min_c = 2.0
+            try:
+                max_c = float((qs.get("max_c") or ["5000"])[0])
+            except ValueError:
+                max_c = 5000.0
+            try:
+                limit = max(5, min(60, int((qs.get("limit") or ["30"])[0])))
+            except ValueError:
+                limit = 30
+            refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+            try:
+                res = scan_market(
+                    league=league,
+                    mode=mode,
+                    category=category,
+                    min_chaos=min_c,
+                    max_chaos=max_c,
+                    limit=limit,
+                    force_refresh=refresh,
+                )
+                self._send_json(HTTPStatus.OK, res)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
             return
 
         if path == "/api/antigravity-mirror":
@@ -628,6 +662,38 @@ class ExileHandler(BaseHTTPRequestHandler):
                     "assistant_message": assistant_msg,
                 },
             )
+            return
+
+        if path == "/api/radar/turnover":
+            cfg = load_config()
+            term = str(body.get("term") or "").strip()
+            game = str(body.get("game") or cfg.get("game", "poe1"))
+            league = str(body.get("league") or cfg.get("league", "Covens"))
+            status = str(body.get("status") or "securable")
+            try:
+                res = probe_live_turnover(term=term, game=game, league=league, status=status)
+                self._send_json(HTTPStatus.OK, res)
+            except TradeError as exc:
+                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        if path == "/api/radar/my-listings":
+            cfg = load_config()
+            acct = str(body.get("account") or cfg.get("poe_account") or "").strip()
+            game = str(body.get("game") or cfg.get("game", "poe1"))
+            league = str(body.get("league") or cfg.get("league", "Covens"))
+            status = str(body.get("status") or "any")
+            if acct and acct != cfg.get("poe_account"):
+                save_config({"poe_account": acct})
+            try:
+                res = check_my_listings(account=acct, game=game, league=league, status=status)
+                self._send_json(HTTPStatus.OK, res)
+            except TradeError as exc:
+                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
 
         if path == "/api/capture-ingest":

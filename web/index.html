@@ -61,6 +61,14 @@
         </svg>
         <span>Trade</span>
       </button>
+      <button type="button" class="tab-btn" data-tab="radar" role="tab">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="9"></circle>
+          <circle cx="12" cy="12" r="4"></circle>
+          <line x1="12" y1="12" x2="18.5" y2="5.5"></line>
+        </svg>
+        <span>Radar</span>
+      </button>
       <button type="button" class="tab-btn" data-tab="setup" role="tab">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="12" cy="12" r="3"></circle>
@@ -394,7 +402,94 @@
       </div>
     </section>
 
-    <!-- ===================== TAB 3: SETUP & NOTES ===================== -->
+    <!-- ===================== TAB 5: DYNAMIC TRADE RADAR ===================== -->
+    <section id="tab-radar" class="tab-panel">
+      <div class="scroll-pane">
+        <div class="card form-grid">
+          <div class="card-head">
+            <span>Dynamic Trade Radar</span>
+            <span id="radarMetaBadge" class="muted">On-demand · zero polling</span>
+          </div>
+
+          <div class="pob-subtabs" role="tablist">
+            <button type="button" class="pob-subtab radar-mode-btn active" data-radarmode="fastest">🔥 Fastest</button>
+            <button type="button" class="pob-subtab radar-mode-btn" data-radarmode="spikes">📈 Spikes</button>
+            <button type="button" class="pob-subtab radar-mode-btn" data-radarmode="flips">💎 Live Flips</button>
+            <button type="button" class="pob-subtab radar-mode-btn" data-radarmode="sales">💰 My Sales</button>
+          </div>
+
+          <!-- Market Scan Controls (Fastest / Spikes / Live Flips) -->
+          <div id="radarMarketControls" class="form-grid">
+            <div class="field-row-2">
+              <div class="field">
+                <label for="radarCatSelect">Category</label>
+                <select id="radarCatSelect">
+                  <option value="all">All Categories</option>
+                  <option value="Currency">Currency</option>
+                  <option value="Fragment">Fragments</option>
+                  <option value="Essence">Essences</option>
+                  <option value="Fossil">Fossils</option>
+                  <option value="Oil">Oils</option>
+                  <option value="DeliriumOrb">Delirium Orbs</option>
+                  <option value="DivinationCard">Divination Cards</option>
+                  <option value="Tattoo">Tattoos</option>
+                  <option value="Omen">Omens</option>
+                  <option value="SkillGem">Skill Gems</option>
+                  <option value="ClusterJewel">Cluster Jewels</option>
+                  <option value="UniqueFlask">Unique Flasks</option>
+                  <option value="UniqueJewel">Unique Jewels</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Chaos Range (Min / Max)</label>
+                <div class="inline-field">
+                  <input id="radarMinC" type="number" min="0" step="1" value="5" placeholder="Min c" />
+                  <input id="radarMaxC" type="number" min="1" step="1" value="500" placeholder="Max c" />
+                </div>
+              </div>
+            </div>
+            <div class="row-actions">
+              <button type="button" id="radarScanBtn" class="primary-btn">Scan Live Market</button>
+              <button type="button" id="radarRefreshBtn" class="secondary-btn" title="Force fresh poe.ninja fetch">Force Fresh</button>
+            </div>
+          </div>
+
+          <!-- My Sales / Listings Controls -->
+          <div id="radarSalesControls" class="form-grid hidden">
+            <div class="field">
+              <label for="radarAccountInput">PoE Account Name (e.g. Boxicorn#5753)</label>
+              <div class="inline-field">
+                <input id="radarAccountInput" type="text" placeholder="Account#1234" />
+                <button type="button" id="radarCheckSalesBtn" class="primary-btn">Check Listings</button>
+              </div>
+            </div>
+            <p class="hint">Checks your active public listings on demand and flags items that sold since your last check.</p>
+          </div>
+        </div>
+
+        <!-- Custom Instant Buyout Turnover Probe -->
+        <form id="radarProbeForm" class="card form-grid">
+          <div class="card-head">
+            <span>⚡ Live Turnover Probe</span>
+            <span class="muted">Checks cheapest 10 Instant Buyouts</span>
+          </div>
+          <div class="inline-field">
+            <input id="radarProbeInput" type="text" placeholder="Any item (e.g. Cinderswallow Urn, Awakened CoC)..." />
+            <button type="submit" id="radarProbeBtn" class="mini-btn gold">Probe Speed</button>
+          </div>
+          <div id="radarProbeResult" class="hidden"></div>
+        </form>
+
+        <!-- Dynamic Scan Results -->
+        <div id="radarResultsArea" class="radar-list">
+          <div class="card">
+            <span class="muted">Click <strong>Scan Live Market</strong> whenever you want a live velocity scan — zero static recipes and zero background polling.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== TAB 6: SETUP & NOTES ===================== -->
     <section id="tab-setup" class="tab-panel">
       <div class="scroll-pane">
         <form id="hotkeyForm" class="card form-grid">

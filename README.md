@@ -68,6 +68,14 @@ A lightweight, ToS-safe in-game AI companion, **Path of Building (PoB Redux)** v
 - Official PoE 1 & PoE 2 Trade API search with fuzzy stat-ID matching, **Instant Buyout (`securable`)** defaults, and Awakened-style `Ctrl+C` clipboard item parsing (for native PoE).
 - Fast 30-minute cached **`poe.ninja`** economy client covering Currency, Fragments, Scarabs, Uniques, Skill Gems, Cluster Jewels, and Divination Cards.
 
+### Dynamic On-Demand Trade Radar (`Radar` Tab — Zero Static Recipes!)
+- Scans the live league market **only when you click `Scan Live Market`** (zero 24/7 background polling, zero hardcoded recipes):
+  - **🔥 Fastest:** Ranks items by real Faustus Currency Exchange trade volume (`volumePrimaryValue`) & 7-day momentum.
+  - **📈 Spikes:** Flags rising 7-day movers with real market depth (`25+` listings) across Exchange & Stash categories.
+  - **💎 Live Flips:** Dynamically computes live Skill Gem (`20/0 → 20/20`, `Vaal 21/20 EV`) margins & hot Cluster Jewel bases.
+  - **⚡ Live Turnover Probe:** Checks the cheapest 10 Instant Buyout listings for any item and measures median listing age (`🔥 Blazing <20m`, `⚡ Fast <2h`, `🟡 Moderate`, `🧊 Slow`) + outlier-safe median price.
+  - **💰 My Sales:** On-demand public listing checker & sold-item detector for your PoE account.
+
 ### Dual AI Chat Modes (`Chat` Tab)
 - **Standalone Gemini Agent:** Paste a free API key from [Google AI Studio](https://aistudio.google.com/apikey) in **`Setup`** for built-in AI chat with Vision, live PoE Trade tool-calling, and `notes.md` / `build_path.json` context.
 - **Antigravity Live Mirror:** Connects directly to an active Antigravity session via an auto-stopping inbox listener (automatically pauses when the HUD closes or after 45 min idle — never runs 24/7).
