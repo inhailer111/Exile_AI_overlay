@@ -1961,6 +1961,9 @@
 
     function buildGuideHtml(it) {
       const lp = it.list_pricing || {};
+      const maxBuyHtml = it.max_buy_unit
+        ? `<div class="radar-max-buy">🛑 <strong>Max Safe Buy Price:</strong> ${escapeHtml(it.max_buy_unit)} <span class="muted">(stay at or below this on Faustus!)</span></div>`
+        : "";
       const priceHtml = lp.market
         ? `<div class="radar-list-price">
             <span>💰 <strong>Fast Sell:</strong> ${escapeHtml(lp.fast_sell)}</span>
@@ -1972,6 +1975,7 @@
       return `
         <div class="radar-guide-box">
           <div class="radar-guide-head">🛠 Step-by-Step Guide (${escapeHtml(it.category || "Profit Play")})</div>
+          ${maxBuyHtml}
           ${priceHtml}
           ${(it.steps || []).map((s) => `<div class="radar-guide-step">${escapeHtml(s)}</div>`).join("")}
           ${(it.tips || []).map((t) => `<div class="radar-guide-tip">💡 ${escapeHtml(t)}</div>`).join("")}
@@ -1992,6 +1996,24 @@
           ? `<span class="radar-pill up">⚡ ${escapeHtml(it.velocity_label || "Fast")}</span>`
           : `<span class="radar-pill">${escapeHtml(it.velocity_label || "Moderate")}</span>`;
 
+      const cTier = it.consistency_tier || "";
+      const cBadgeCls =
+        cTier === "guaranteed"
+          ? "guaranteed"
+          : cTier === "low_var"
+          ? "low-var"
+          : cTier === "medium_var"
+          ? "med-var"
+          : cTier === "high_var"
+          ? "down"
+          : "";
+      const consistencyBadge = it.consistency_label
+        ? `<span class="radar-pill ${cBadgeCls}">${escapeHtml(it.consistency_label)}</span>`
+        : "";
+      const maxBuyPill = it.max_buy_unit
+        ? `<span class="radar-pill max-buy">🛑 Buy ${escapeHtml(it.max_buy_unit)}</span>`
+        : "";
+
       const chg = Number(it.change_7d || 0);
       const chgCls = chg > 0 ? "up" : chg < 0 ? "down" : "";
       const chgSign = chg > 0 ? "+" : "";
@@ -2002,6 +2024,8 @@
           <div class="radar-price">+${escapeHtml(fmtChaosShort(it.profit, divC))}</div>
         </div>
         <div class="radar-badges">
+          ${consistencyBadge}
+          ${maxBuyPill}
           <span class="radar-pill">${escapeHtml(it.category || "")}</span>
           <span class="radar-pill">${effLabel}</span>
           ${velBadge}

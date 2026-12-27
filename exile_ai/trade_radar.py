@@ -1,7 +1,9 @@
 """Dynamic, on-demand Path of Exile Profit & ROI Trade Radar (zero static recipes, zero 24/7 polling).
 
 Discovers live, mathematically scored profit opportunities from the current league economy:
-  1. Faustus & Harvest Arbitrage (Essence reroll EV, 3-to-1 Essence/Oil vendor flips, Fossil & Deli Orb rerolls)
+  1. Consistent Faustus & Harvest Arbitrage (spread-adjusted Zero-RNG Splinter/Shard assemblies,
+     Divination Card full-set turn-ins, exact Markov KEEP-set Deafening & Corrupted Essence rerolls,
+     Boss Fragment Harvest swaps, and liquid 3-to-1 Essence/Oil vendor flips — NO fake unweighted Fossil/Deli EV!)
   2. Live Skill Gem Plays (Off-hand 1/0->20/20 leveling, 20/0+GCP->20/20, Eternal Lab Transfigured EV, Vaal 21/20 EV)
   3. Dynamic Profit Crafting (High-demand Cluster Jewel bases & Unique roll/Vaal flips with live material costs)
   4. High-Velocity Mapping & Boss Drops (Faustus Exchange volume x 7d momentum)
@@ -66,6 +68,93 @@ OIL_LADDER = (
     "Opalescent Oil",
     "Silver Oil",
     "Golden Oil",
+)
+
+# Realistic Faustus Exchange buy/sell slippage buffers (8% round-trip: 4% buy + 4% sell).
+# Raw Chaos / Divine Orb rewards carry 0% sell slippage since they are direct cash.
+ARB_BUY_SPREAD = 1.04
+ARB_SELL_SPREAD = 0.96
+
+# Zero-RNG Splinter / Shard -> Full Item assemblies (verified PoE 1 stack sizes)
+SPLINTER_ASSEMBLIES: tuple[tuple[str, int, str, str], ...] = (
+    ("Simulacrum Splinter", 300, "Simulacrum", "Fragment"),
+    ("Fracturing Shard", 20, "Fracturing Orb", "Currency"),
+    ("Crescent Splinter", 10, "The Maven's Writ", "Fragment"),
+    ("Timeless Eternal Empire Splinter", 100, "Timeless Eternal Emblem", "Fragment"),
+    ("Timeless Karui Splinter", 100, "Timeless Karui Emblem", "Fragment"),
+    ("Timeless Vaal Splinter", 100, "Timeless Vaal Emblem", "Fragment"),
+    ("Timeless Templar Splinter", 100, "Timeless Templar Emblem", "Fragment"),
+    ("Timeless Maraketh Splinter", 100, "Timeless Maraketh Emblem", "Fragment"),
+    ("Ritual Splinter", 100, "Ritual Vessel", "Fragment"),
+    ("Mirror Shard", 20, "Mirror of Kalandra", "Currency"),
+)
+
+# Zero-RNG static-reward Divination Card full-set turn-ins (card, stack, reward_name, reward_qty, reward_kind)
+# reward_kind: 'cash' (Chaos/Divine Orb, 0% sell spread) | 'currency' | 'divcard' | 'unique'
+DIV_CARD_SETS: tuple[tuple[str, int, str, int, str], ...] = (
+    ("The Fortunate", 12, "Divine Orb", 2, "cash"),
+    ("Divine Beauty", 12, "Divine Orb", 7, "cash"),
+    ("The Sephirot", 11, "Divine Orb", 10, "cash"),
+    ("Brother's Gift", 1, "Divine Orb", 5, "cash"),
+    ("The Wrath", 8, "Chaos Orb", 10, "cash"),
+    ("The Scout", 8, "Exalted Orb", 7, "currency"),
+    ("Alluring Bounty", 7, "Exalted Orb", 10, "currency"),
+    ("Abandoned Wealth", 5, "Exalted Orb", 3, "currency"),
+    ("The Saint's Treasure", 10, "Exalted Orb", 2, "currency"),
+    ("The Hoarder", 12, "Exalted Orb", 1, "currency"),
+    ("The Union", 7, "Gemcutter's Prism", 10, "currency"),
+    ("The Seeker", 9, "Orb of Annulment", 3, "currency"),
+    ("The Inventor", 6, "Vaal Orb", 10, "currency"),
+    ("No Traces", 9, "Orb of Scouring", 30, "currency"),
+    ("Lucky Connections", 7, "Orb of Fusing", 20, "currency"),
+    ("Seven Years Bad Luck", 13, "Mirror Shard", 1, "currency"),
+    ("Unrequited Love", 16, "Mirror Shard", 19, "currency"),
+    ("House of Mirrors", 9, "Mirror of Kalandra", 1, "currency"),
+    ("The Patient", 8, "The Nurse", 1, "divcard"),
+    ("The Nurse", 8, "The Doctor", 1, "divcard"),
+    ("The Immortal", 10, "House of Mirrors", 1, "divcard"),
+    ("The Doctor", 8, "Headhunter", 1, "unique"),
+    ("The Apothecary", 5, "Mageblood", 1, "unique"),
+    ("The Shieldbearer", 8, "The Squire", 1, "unique"),
+    ("The Offspring", 7, "Ryslatha's Coil", 1, "unique"),
+    ("The Escape", 5, "Seven-League Step", 1, "unique"),
+    ("Love Through Ice", 4, "Unnatural Instinct", 1, "unique"),
+    ("The Hunger", 9, "Taste of Hate", 1, "unique"),
+)
+
+# Harvest Boss Fragment Swaps (verified PoE 1 Horticrafting costs & pools)
+# Deterministic 2-way pairs (800 Vivid LF per fragment, 100% guaranteed output):
+UBER_ELDER_PAIRS: tuple[tuple[str, str, int, str], ...] = (
+    ("Fragment of Terror", "Fragment of Emptiness", 800, "vivid"),
+    ("Fragment of Shape", "Fragment of Knowledge", 800, "vivid"),
+)
+# Uniform 4-fragment sets (500 LF per fragment, exact 1-in-3 uniform roll among other 3):
+UNIFORM_FRAG_SETS: tuple[tuple[str, tuple[str, ...], int, str], ...] = (
+    (
+        "Shaper Fragments",
+        ("Fragment of the Hydra", "Fragment of the Phoenix", "Fragment of the Minotaur", "Fragment of the Chimera"),
+        500,
+        "wild",
+    ),
+    (
+        "Elder Fragments",
+        ("Fragment of Enslavement", "Fragment of Eradication", "Fragment of Constriction", "Fragment of Purification"),
+        500,
+        "primal",
+    ),
+    (
+        "Conqueror Crests",
+        ("Al-Hezmin's Crest", "Baran's Crest", "Drox's Crest", "Veritania's Crest"),
+        500,
+        "vivid",
+    ),
+)
+
+SPECIAL_CORRUPTED_ESSENCES: tuple[str, ...] = (
+    "Essence of Horror",
+    "Essence of Insanity",
+    "Essence of Hysteria",
+    "Essence of Delirium",
 )
 
 LISTINGS_SNAPSHOT_FILE = DATA_DIR / "radar_listings_snapshot.json"
@@ -269,13 +358,91 @@ def _velocity_weight(tier: str) -> float:
     return {"blazing": 2.2, "fast": 1.6, "moderate": 1.0, "slow": 0.55}.get(tier, 1.0)
 
 
-def _compute_opportunity_score(profit_c: float, roi_pct: float, velocity_tier: str, change_7d: float = 0.0) -> float:
-    """Balanced ranking score: Profit x log(ROI) x Sell Speed x gentle momentum."""
+def _consistency_weight(tier: str) -> float:
+    return {
+        "guaranteed": 1.32,
+        "low_var": 1.12,
+        "medium_var": 0.90,
+        "high_var": 0.78,
+    }.get(tier, 1.0)
+
+
+def _compute_opportunity_score(
+    profit_c: float,
+    roi_pct: float,
+    velocity_tier: str,
+    change_7d: float = 0.0,
+    consistency_tier: str = "low_var",
+) -> float:
+    """Balanced ranking score: Profit x log(ROI) x Sell Speed x Consistency x gentle momentum."""
     p = max(1.0, profit_c)
     r_mult = 1.0 + math.log1p(max(0.0, min(600.0, roi_pct))) / 2.2
     v_mult = _velocity_weight(velocity_tier)
+    c_mult = _consistency_weight(consistency_tier)
     m_mult = 1.0 + max(-0.15, min(0.35, change_7d / 120.0))
-    return round(p * r_mult * v_mult * m_mult, 1)
+    return round(p * r_mult * v_mult * c_mult * m_mult, 1)
+
+
+def _solve_markov_keep_sets(
+    pool_size: int,
+    cheapest: dict[str, Any],
+    liquid_candidates: list[dict[str, Any]],
+    stack_qty: int,
+    lf_cost_per_roll: float,
+    buy_spread: float = ARB_BUY_SPREAD,
+    sell_spread: float = ARB_SELL_SPREAD,
+) -> list[dict[str, Any]]:
+    """Exact Markov-chain EV solver for uniform Harvest rerolls.
+
+    For a uniform pool of `pool_size` distinct items where we start with a stack of
+    `stack_qty` units of `cheapest` (outside KEEP set K of size k):
+      - Hit probability per reroll:  p = k / (pool_size - 1)
+      - Expected rerolls to hit K:   E[rolls] = (pool_size - 1) / k
+      - Expected net sell revenue:   stack_qty * sell_spread * mean(price[i] for i in K)
+      - Expected total cost:         stack_qty * cheapest.chaos * buy_spread + lf_cost_per_roll * E[rolls]
+    Returns all positive-net KEEP configurations sorted by k (1..min(8, len)).
+    """
+    if pool_size < 2 or not liquid_candidates:
+        return []
+    ranked = sorted(
+        [c for c in liquid_candidates if c["name"] != cheapest["name"] and c["chaos"] > 0],
+        key=lambda x: x["chaos"],
+        reverse=True,
+    )
+    if not ranked:
+        return []
+
+    base_buy_stack = cheapest["chaos"] * stack_qty * buy_spread
+    results: list[dict[str, Any]] = []
+    max_k = min(8, len(ranked))
+    for k in range(1, max_k + 1):
+        keep = ranked[:k]
+        avg_rolls = (pool_size - 1.0) / float(k)
+        exp_lf = lf_cost_per_roll * avg_rolls
+        in_cost = base_buy_stack + exp_lf
+        avg_sell_unit = sum(x["chaos"] for x in keep) / float(k)
+        net_sell = avg_sell_unit * stack_qty * sell_spread
+        net_profit = net_sell - in_cost
+        if net_profit <= 0:
+            continue
+        roi = (net_profit / max(1.0, in_cost)) * 100.0
+        # Max safe raw buy price per unit on Faustus before buy-spread eats the edge
+        max_buy_unit = (net_sell - exp_lf) / max(1.0, stack_qty * buy_spread)
+        results.append(
+            {
+                "k": k,
+                "keep": keep,
+                "avg_rolls": round(avg_rolls, 2),
+                "exp_lf": round(exp_lf, 1),
+                "in_cost": round(in_cost, 1),
+                "net_sell": round(net_sell, 1),
+                "profit": round(net_profit, 1),
+                "roi_pct": round(roi, 1),
+                "avg_sell_unit": round(avg_sell_unit, 2),
+                "max_buy_unit": round(max_buy_unit, 2),
+            }
+        )
+    return results
 
 
 def scan_profit_playbook(
@@ -321,9 +488,173 @@ def scan_profit_playbook(
     opps: list[dict[str, Any]] = []
 
     # =========================================================================
-    # 1. FAUSTUS & HARVEST ARBITRAGE (Low effort, starts at ~2c!)
+    # 1. CONSISTENT FAUSTUS & HARVEST ARBITRAGE (Spread-Adjusted, Zero Fake RNG!)
     # =========================================================================
+    # Pre-parse Exchange & Unique maps needed across arbitrage strategies
+    cur_rows = _parse_exchange_items(raws.get(("Currency", True), {}), "Currency", div_c)
+    frag_rows = _parse_exchange_items(raws.get(("Fragment", True), {}), "Fragment", div_c)
+    div_rows = _parse_exchange_items(raws.get(("DivinationCard", True), {}), "DivinationCard", div_c)
     ess_rows = _parse_exchange_items(raws.get(("Essence", True), {}), "Essence", div_c)
+    oil_rows = _parse_exchange_items(raws.get(("Oil", True), {}), "Oil", div_c)
+
+    cur_map = {x["name"]: x for x in cur_rows}
+    frag_map = {x["name"]: x for x in frag_rows}
+    div_map = {x["name"]: x for x in div_rows}
+    exch_all = {**cur_map, **frag_map}
+
+    # Uncorrupted floor prices for static-reward unique Divination Cards
+    unique_map: dict[str, dict[str, Any]] = {}
+    for ucat in ("UniqueAccessory", "UniqueArmour", "UniqueJewel", "UniqueFlask", "UniqueWeapon"):
+        for u in _parse_stash_items(raws.get((ucat, False), {}), ucat, div_c):
+            if u.get("corrupted") or (u.get("details") and "6L" in u["details"]):
+                continue
+            prev = unique_map.get(u["name"])
+            if not prev or u["chaos"] < prev["chaos"]:
+                unique_map[u["name"]] = u
+
+    # 1a. ZERO-RNG Splinter & Shard -> Full Item Assembly (e.g. 300x Simulacrum Splinter -> Simulacrum, 20x Fracturing Shard -> Fracturing Orb)
+    for spl_name, qty, out_name, out_cat in SPLINTER_ASSEMBLIES:
+        si = exch_all.get(spl_name)
+        oi = exch_all.get(out_name)
+        if not si or not oi or si["chaos"] <= 0 or oi["chaos"] <= 0:
+            continue
+        if si["volume_chaos"] < 300 or oi["volume_chaos"] < 500:
+            continue
+        raw_in = qty * si["chaos"]
+        adj_in = round(raw_in * ARB_BUY_SPREAD, 1)
+        adj_out = round(oi["chaos"] * ARB_SELL_SPREAD, 1)
+        profit = round(adj_out - adj_in, 1)
+        if profit < 10.0:
+            continue
+        roi = round((profit / max(1.0, adj_in)) * 100.0, 1)
+        max_buy_unit = round((adj_out / (qty * ARB_BUY_SPREAD)), 2)
+        vel = oi["velocity_tier"]
+        opps.append(
+            {
+                "id": f"arb_splinter_{out_name.lower().replace(' ', '_')[:22]}",
+                "name": f"Zero-RNG Assembly: {qty}× {spl_name} → {out_name}",
+                "search_term": out_name,
+                "method_group": "arbitrage",
+                "category": "Zero-RNG Assembly",
+                "consistency_tier": "guaranteed",
+                "consistency_label": "🟢 Zero-RNG",
+                "max_buy_unit": f"≤ {max_buy_unit:.2f}c / {spl_name.split()[-1].lower()}",
+                "effort": "low",
+                "velocity_tier": vel,
+                "velocity_label": f"Faustus {int(oi['volume_chaos']):,}c/hr vol",
+                "input_cost": adj_in,
+                "sell_price": adj_out,
+                "profit": profit,
+                "roi_pct": roi,
+                "change_7d": oi["change_7d"],
+                "chaos": oi["chaos"],
+                "divine": oi["divine"],
+                "list_pricing": _make_list_pricing(oi["chaos"], div_c, adj_in),
+                "summary": f"Buy {qty}× {spl_name} (~{si['chaos']:.2f}c ea, net w/ spread {adj_in:.0f}c) → auto-combines into 1× {out_name} (net sell {adj_out:.0f}c) = +{profit:.0f}c guaranteed!",
+                "steps": [
+                    f"1) Place Faustus Chaos Buy Order for {qty}× {spl_name} at ≤ {max_buy_unit:.2f}c ea (live mid ~{si['chaos']:.2f}c; NEVER pay above {max_buy_unit:.2f}c!).",
+                    f"2) Withdraw the {qty} stack into your inventory — it automatically combines into 1× {out_name} (zero clicks, zero RNG!).",
+                    f"3) Cash out {out_name} on Faustus at ~{_fmt_price(oi['chaos'], div_c)} ({int(oi['volume_chaos']):,}c/hr live liquidity).",
+                ],
+                "tips": [
+                    "100% Zero-RNG — profit is already discounted by an 8% Faustus buy/sell spread buffer!",
+                    "Place Buy Orders slightly above top buyer so they fill passively while you run maps.",
+                ],
+                "est_note": f"Input vol: {int(si['volume_chaos']):,}c/hr · Output vol: {int(oi['volume_chaos']):,}c/hr · 8% spread baked in",
+                "score": _compute_opportunity_score(profit, roi, vel, oi["change_7d"], "guaranteed"),
+            }
+        )
+
+    # 1b. ZERO-RNG Divination Card Full-Set Turn-Ins (strictly after spread + real volume!)
+    for cname, stack_sz, rname, rqty, rkind in DIV_CARD_SETS:
+        ci = div_map.get(cname)
+        if not ci or ci["chaos"] <= 0 or ci["volume_chaos"] < 500:
+            continue
+        if rkind == "cash":
+            r_unit = 1.0 if rname == "Chaos Orb" else div_c
+            sell_spread = 1.0  # Direct Chaos / Divine Orb cashout has zero sell-side spread!
+            out_vol_lbl = "Direct Cash (Div/Chaos)"
+            out_vel = "blazing"
+        elif rkind == "currency":
+            ri = cur_map.get(rname)
+            if not ri or ri["volume_chaos"] < 500:
+                continue
+            r_unit = ri["chaos"]
+            sell_spread = ARB_SELL_SPREAD
+            out_vol_lbl = f"Faustus {int(ri['volume_chaos']):,}c/hr"
+            out_vel = ri["velocity_tier"]
+        elif rkind == "divcard":
+            ri = div_map.get(rname)
+            if not ri or ri["volume_chaos"] < 500:
+                continue
+            r_unit = ri["chaos"]
+            sell_spread = ARB_SELL_SPREAD
+            out_vol_lbl = f"Faustus {int(ri['volume_chaos']):,}c/hr"
+            out_vel = ri["velocity_tier"]
+        elif rkind == "unique":
+            ri = unique_map.get(rname)
+            if not ri or (ri.get("listing_count") or 0) < 25:
+                continue
+            r_unit = ri["chaos"]
+            sell_spread = ARB_SELL_SPREAD
+            out_vol_lbl = f"{ri['listing_count']} listed"
+            out_vel = ri["velocity_tier"]
+        else:
+            continue
+
+        raw_in = stack_sz * ci["chaos"]
+        adj_in = round(raw_in * ARB_BUY_SPREAD, 1)
+        adj_out = round(rqty * r_unit * sell_spread, 1)
+        profit = round(adj_out - adj_in, 1)
+        roi = round((profit / max(1.0, adj_in)) * 100.0, 1)
+        if profit < 15.0 or roi < 3.5:
+            continue
+        max_buy_card = round(adj_out / (stack_sz * ARB_BUY_SPREAD), 1)
+        # Use slower of card input velocity vs reward velocity
+        vel_order = {"blazing": 3, "fast": 2, "moderate": 1, "slow": 0}
+        vel = ci["velocity_tier"] if vel_order.get(ci["velocity_tier"], 1) <= vel_order.get(out_vel, 1) else out_vel
+        reward_str = f"{rqty}× {rname}" if rqty > 1 else rname
+        opps.append(
+            {
+                "id": f"arb_divset_{cname.lower().replace(' ', '_')[:22]}",
+                "name": f"Zero-RNG Div Set: {stack_sz}× {cname} → {reward_str}",
+                "search_term": cname,
+                "method_group": "arbitrage",
+                "category": "Zero-RNG Div Card Set",
+                "consistency_tier": "guaranteed",
+                "consistency_label": "🟢 Zero-RNG",
+                "max_buy_unit": f"≤ {max_buy_card:.1f}c / card",
+                "effort": "low",
+                "velocity_tier": vel,
+                "velocity_label": f"Card {int(ci['volume_chaos']):,}c/hr · {out_vol_lbl}",
+                "input_cost": adj_in,
+                "sell_price": adj_out,
+                "profit": profit,
+                "roi_pct": roi,
+                "change_7d": ci["change_7d"],
+                "chaos": adj_out,
+                "divine": round(adj_out / div_c, 2),
+                "list_pricing": _make_list_pricing(rqty * r_unit, div_c, adj_in),
+                "summary": f"Buy {stack_sz}× {cname} (≤ {max_buy_card:.1f}c ea, live {ci['chaos']:.1f}c) → turn in to Lilly Roth for {reward_str} ({_fmt_price(adj_out, div_c)}) = +{profit:.0f}c net!",
+                "steps": [
+                    f"1) Place Faustus Buy Order for {stack_sz}× {cname} at ≤ {max_buy_card:.1f}c ea (live mid ~{ci['chaos']:.1f}c; stay below {max_buy_card:.1f}c!).",
+                    f"2) Turn in the full stack of {stack_sz} at Lilly Roth in your hideout for guaranteed {reward_str}.",
+                    (
+                        f"3) Keep the raw {reward_str} — zero resale friction or listing wait!"
+                        if rkind == "cash"
+                        else f"3) Sell {reward_str} at ~{_fmt_price(rqty * r_unit * 0.96, div_c)} ({out_vol_lbl})."
+                    ),
+                ],
+                "tips": [
+                    f"100% Zero-RNG — Max Safe Buy Price is {max_buy_card:.1f}c/card (already includes {'4% buy' if rkind == 'cash' else '8% round-trip'} spread!).",
+                    "Check Faustus live ask before instant-buying; using Buy Orders locks in the full margin.",
+                ],
+                "est_note": f"Card vol: {int(ci['volume_chaos']):,}c/hr · Reward: {_fmt_price(rqty * r_unit, div_c)}",
+                "score": _compute_opportunity_score(profit, roi, vel, ci["change_7d"], "guaranteed"),
+            }
+        )
+
+    # 1c. EXACT MARKOV-CHAIN HARVEST ESSENCE REROLLS (100% Uniform in PoE 1!)
     deaf = [e for e in ess_rows if e["name"].startswith("Deafening Essence of ") and e["chaos"] > 0]
     shriek = {
         e["name"].removeprefix("Shrieking Essence of "): e
@@ -331,17 +662,248 @@ def scan_profit_playbook(
         if e["name"].startswith("Shrieking Essence of ") and e["chaos"] > 0
     }
     deaf_by_kind = {e["name"].removeprefix("Deafening Essence of "): e for e in deaf}
+    ess_by_name = {e["name"]: e for e in ess_rows}
 
-    # 1a. Live 3-to-1 Shrieking -> Deafening Vendor Arbitrage (Zero RNG!)
+    # 1c-i. Special Corrupted Essences (4-item uniform pool: Horror/Insanity/Hysteria/Delirium -> exact 1-in-3!)
+    spec_items = [ess_by_name[nm] for nm in SPECIAL_CORRUPTED_ESSENCES if nm in ess_by_name and ess_by_name[nm]["chaos"] > 0]
+    if len(spec_items) == 4:
+        spec_liquid_in = [x for x in sorted(spec_items, key=lambda e: e["chaos"]) if x["volume_chaos"] >= 200]
+        spec_liquid_out = [x for x in spec_items if x["volume_chaos"] >= 300]
+        if spec_liquid_in and spec_liquid_out:
+            cheapest_sp = spec_liquid_in[0]
+            lf_stack = 30.0 * rates["primal"]
+            sols = _solve_markov_keep_sets(
+                pool_size=4,
+                cheapest=cheapest_sp,
+                liquid_candidates=spec_liquid_out,
+                stack_qty=9,
+                lf_cost_per_roll=lf_stack,
+            )
+            if sols:
+                best_sp = max(sols, key=lambda s: s["profit"])
+                if best_sp["profit"] >= 10.0:
+                    keep_str = ", ".join(
+                        f"{x['name'].removeprefix('Essence of ')} ({x['chaos']:.1f}c)" for x in best_sp["keep"]
+                    )
+                    top_sp = best_sp["keep"][0]
+                    opps.append(
+                        {
+                            "id": "arb_harvest_corrupted_ess",
+                            "name": f"Harvest Corrupted Essences (9× {cheapest_sp['name'].removeprefix('Essence of ')} → {top_sp['name'].removeprefix('Essence of ')})",
+                            "search_term": top_sp["name"],
+                            "method_group": "arbitrage",
+                            "category": "Harvest Corrupted Essence (1-in-3)",
+                            "consistency_tier": "low_var",
+                            "consistency_label": f"🟡 Exact 1-in-3 (~{best_sp['avg_rolls']:.0f} clicks)",
+                            "max_buy_unit": f"≤ {best_sp['max_buy_unit']:.1f}c / ess",
+                            "effort": "low",
+                            "velocity_tier": "fast" if top_sp["volume_chaos"] >= 2000 else "moderate",
+                            "velocity_label": f"🔥 {int(top_sp['volume_chaos']):,}c/hr Faustus vol",
+                            "input_cost": best_sp["in_cost"],
+                            "sell_price": best_sp["net_sell"],
+                            "profit": best_sp["profit"],
+                            "roi_pct": best_sp["roi_pct"],
+                            "change_7d": top_sp["change_7d"],
+                            "chaos": best_sp["net_sell"],
+                            "divine": round(best_sp["net_sell"] / div_c, 2),
+                            "list_pricing": _make_list_pricing(best_sp["avg_sell_unit"], div_c, best_sp["in_cost"] / 9.0),
+                            "summary": f"9× {cheapest_sp['name'].removeprefix('Essence of ')} ({cheapest_sp['chaos']:.1f}c ea) + ~{best_sp['avg_rolls']:.0f} clicks ({best_sp['exp_lf']:.1f}c LF) → KEEP {keep_str} = +{best_sp['profit']:.0f}c net after 8% spread!",
+                            "steps": [
+                                f"1) Buy 9× {cheapest_sp['name']} on Faustus at ≤ {best_sp['max_buy_unit']:.1f}c ea (live {cheapest_sp['chaos']:.1f}c; also check Insanity/Hysteria/Delirium for whichever is cheapest).",
+                                f"2) Harvest 'Change a stack of Essences' (30 Primal LF ≈ {lf_stack:.2f}c/click). Corrupted essences ONLY swap among the 4 special essences (exact 1-in-3!).",
+                                f"3) STOP & SELL on Faustus as soon as you hit: {keep_str} (avg {best_sp['avg_rolls']:.1f} clicks/stack).",
+                            ],
+                            "tips": [
+                                "Ultra-low variance: only 4 special essences exist, so average clicks to hit is just ~3 rolls!",
+                                "Always roll full stacks of 9 — Lifeforce is 30 Primal per stack regardless of stack size.",
+                            ],
+                            "est_note": f"8% Faustus spread baked in · Primal LF = {rates['primal']:.3f}c · Avg {best_sp['avg_rolls']:.1f} rolls ({best_sp['exp_lf']:.1f}c LF)",
+                            "score": _compute_opportunity_score(best_sp["profit"], best_sp["roi_pct"], "fast", top_sp["change_7d"], "low_var"),
+                        }
+                    )
+
+    # 1c-ii. Standard Deafening Essences (20-item uniform pool -> Exact Markov KEEP-set!)
+    if len(deaf) >= 16:
+        deaf_sorted = sorted(deaf, key=lambda x: x["chaos"])
+        cheap_in = [e for e in deaf_sorted if e["volume_chaos"] >= 300] or deaf_sorted[:3]
+        cheapest = cheap_in[0]
+        liquid_out = [e for e in deaf if e["volume_chaos"] >= 500]
+        lf_stack = 30.0 * rates["primal"]
+        sols = _solve_markov_keep_sets(
+            pool_size=20,
+            cheapest=cheapest,
+            liquid_candidates=liquid_out,
+            stack_qty=9,
+            lf_cost_per_roll=lf_stack,
+        )
+        if sols:
+            # Fast Low-Variance KEEP set: highest profit with avg_rolls <= 5.5 (k >= 4)
+            low_var_cands = [s for s in sols if s["avg_rolls"] <= 5.5]
+            low_var = max(low_var_cands, key=lambda s: s["profit"]) if low_var_cands else min(sols, key=lambda s: s["avg_rolls"])
+            max_ev = max(sols, key=lambda s: s["profit"])
+
+            chosen_variants: list[tuple[str, str, str, dict[str, Any]]] = []
+            if low_var["profit"] >= 12.0:
+                chosen_variants.append(("low_var", "Fast Low-Var", "low_var", low_var))
+            if max_ev["k"] != low_var["k"] and max_ev["profit"] >= max(20.0, low_var["profit"] * 1.28):
+                chosen_variants.append(("max_ev", "Max Profit", "medium_var", max_ev))
+
+            cheap_short = cheapest["name"].removeprefix("Deafening Essence of ")
+            for tag, title_tag, c_tier, sol in chosen_variants:
+                keep_names = ", ".join(
+                    f"{x['name'].removeprefix('Deafening Essence of ')} ({x['chaos']:.0f}c)" for x in sol["keep"]
+                )
+                top_e = sol["keep"][0]
+                opps.append(
+                    {
+                        "id": f"arb_harvest_deaf_{tag}",
+                        "name": f"Harvest Deafening Essences ({title_tag} · Keep Top {sol['k']})",
+                        "search_term": top_e["name"],
+                        "method_group": "arbitrage",
+                        "category": f"Harvest Essence ({title_tag})",
+                        "consistency_tier": c_tier,
+                        "consistency_label": (
+                            f"🟡 Exact-Math (~{sol['avg_rolls']:.1f} clicks)"
+                            if c_tier == "low_var"
+                            else f"🟠 Exact-Math (~{sol['avg_rolls']:.0f} clicks)"
+                        ),
+                        "max_buy_unit": f"≤ {sol['max_buy_unit']:.1f}c / ess",
+                        "effort": "low",
+                        "velocity_tier": "blazing",
+                        "velocity_label": f"🔥 Faustus Instant ({int(top_e['volume_chaos']):,}c/hr top vol)",
+                        "input_cost": sol["in_cost"],
+                        "sell_price": sol["net_sell"],
+                        "profit": sol["profit"],
+                        "roi_pct": sol["roi_pct"],
+                        "change_7d": top_e["change_7d"],
+                        "chaos": sol["net_sell"],
+                        "divine": round(sol["net_sell"] / div_c, 2),
+                        "list_pricing": _make_list_pricing(sol["avg_sell_unit"], div_c, sol["in_cost"] / 9.0),
+                        "summary": f"9× {cheap_short} ({cheapest['chaos']:.1f}c ea) + ~{sol['avg_rolls']:.1f} clicks ({sol['exp_lf']:.1f}c LF) → KEEP {keep_names} = +{sol['profit']:.0f}c net/stack (after 8% spread!).",
+                        "steps": [
+                            f"1) Buy cheapest liquid Deafening stacks of 9 on Faustus ({cheap_short} @ {cheapest['chaos']:.1f}c; stay ≤ {sol['max_buy_unit']:.1f}c/ess).",
+                            f"2) Harvest 'Change a stack of Essences' (30 Primal LF ≈ {lf_stack:.2f}c/click — exact 1-in-19 uniform odds per roll).",
+                            f"3) KEEP & SELL ONLY: {keep_names}. Reroll everything else! (Avg {sol['avg_rolls']:.1f} clicks ≈ {sol['exp_lf']:.1f}c LF).",
+                        ],
+                        "tips": [
+                            "NEVER settle for mid-tier essences — sticking strictly to the exact KEEP list above is what locks in the Markov EV!",
+                            "Always reroll full stacks of 9 and run 3–5 stacks in a session to smooth out roll variance.",
+                        ],
+                        "est_note": f"Exact 20-essence Markov math · 8% Faustus spread baked in · Primal LF = {rates['primal']:.3f}c",
+                        "score": _compute_opportunity_score(sol["profit"], sol["roi_pct"], "blazing", top_e["change_7d"], c_tier),
+                    }
+                )
+
+    # 1d. Harvest Boss Fragment Swaps (Uber Elder 100% Deterministic Pairs + Shaper/Elder/Conqueror Uniform 1-in-3!)
+    for f_a, f_b, lf_amt, lf_key in UBER_ELDER_PAIRS:
+        ia, ib = frag_map.get(f_a), frag_map.get(f_b)
+        if not ia or not ib or ia["volume_chaos"] < 200 or ib["volume_chaos"] < 200:
+            continue
+        lo, hi = (ia, ib) if ia["chaos"] <= ib["chaos"] else (ib, ia)
+        lf_c = lf_amt * rates[lf_key]
+        adj_in = round(lo["chaos"] * ARB_BUY_SPREAD + lf_c, 1)
+        adj_out = round(hi["chaos"] * ARB_SELL_SPREAD, 1)
+        profit = round(adj_out - adj_in, 1)
+        if profit >= 5.0:
+            roi = round((profit / max(1.0, adj_in)) * 100.0, 1)
+            max_buy = round((adj_out - lf_c) / ARB_BUY_SPREAD, 1)
+            vel = hi["velocity_tier"]
+            opps.append(
+                {
+                    "id": f"arb_ue_pair_{lo['name'].split()[-1].lower()}",
+                    "name": f"Zero-RNG Harvest Swap: {lo['name']} → {hi['name']}",
+                    "search_term": hi["name"],
+                    "method_group": "arbitrage",
+                    "category": "Zero-RNG Fragment Swap",
+                    "consistency_tier": "guaranteed",
+                    "consistency_label": "🟢 Zero-RNG (100% Swap)",
+                    "max_buy_unit": f"≤ {max_buy:.1f}c / frag",
+                    "effort": "low",
+                    "velocity_tier": vel,
+                    "velocity_label": f"Faustus {int(hi['volume_chaos']):,}c/hr vol",
+                    "input_cost": adj_in,
+                    "sell_price": adj_out,
+                    "profit": profit,
+                    "roi_pct": roi,
+                    "change_7d": hi["change_7d"],
+                    "chaos": hi["chaos"],
+                    "divine": hi["divine"],
+                    "list_pricing": _make_list_pricing(hi["chaos"], div_c, adj_in),
+                    "summary": f"Buy {lo['name']} (≤ {max_buy:.1f}c) + {lf_amt} {lf_key.title()} LF ({lf_c:.1f}c) → 100% guaranteed {hi['name']} (net {adj_out:.0f}c) = +{profit:.0f}c/click!",
+                    "steps": [
+                        f"1) Buy {lo['name']} on Faustus at ≤ {max_buy:.1f}c (live {lo['chaos']:.1f}c).",
+                        f"2) Harvest bench: swap {lo['name']} → {hi['name']} ({lf_amt} {lf_key.title()} LF ≈ {lf_c:.1f}c; 100% deterministic pair!).",
+                        f"3) Sell {hi['name']} on Faustus at ~{_fmt_price(hi['chaos'], div_c)}.",
+                    ],
+                    "tips": ["Uber Elder fragments swap strictly within their 2-fragment pair — zero RNG!"],
+                    "est_note": f"8% spread baked in · {lf_amt} {lf_key.title()} LF = {lf_c:.1f}c",
+                    "score": _compute_opportunity_score(profit * 2.0, roi, vel, hi["change_7d"], "guaranteed"),
+                }
+            )
+
+    for set_label, members, lf_amt, lf_key in UNIFORM_FRAG_SETS:
+        m_items = [frag_map[m] for m in members if m in frag_map and frag_map[m]["chaos"] > 0 and frag_map[m]["volume_chaos"] >= 150]
+        if len(m_items) < 4:
+            continue
+        cheapest_f = min(m_items, key=lambda x: x["chaos"])
+        lf_c = lf_amt * rates[lf_key]
+        sols = _solve_markov_keep_sets(
+            pool_size=4,
+            cheapest=cheapest_f,
+            liquid_candidates=m_items,
+            stack_qty=1,
+            lf_cost_per_roll=lf_c,
+        )
+        if not sols:
+            continue
+        best_f = max(sols, key=lambda s: s["profit"])
+        if best_f["profit"] >= 4.0:
+            keep_s = ", ".join(f"{x['name']} ({x['chaos']:.1f}c)" for x in best_f["keep"])
+            top_f = best_f["keep"][0]
+            opps.append(
+                {
+                    "id": f"arb_frag_{set_label.lower().replace(' ', '_')}",
+                    "name": f"Harvest {set_label} Swap ({cheapest_f['name']} → Keep Top {best_f['k']})",
+                    "search_term": top_f["name"],
+                    "method_group": "arbitrage",
+                    "category": "Harvest Fragment Swap",
+                    "consistency_tier": "low_var",
+                    "consistency_label": f"🟡 Exact 1-in-3 (~{best_f['avg_rolls']:.1f} clicks)",
+                    "max_buy_unit": f"≤ {best_f['max_buy_unit']:.1f}c / frag",
+                    "effort": "low",
+                    "velocity_tier": top_f["velocity_tier"],
+                    "velocity_label": f"Faustus {int(top_f['volume_chaos']):,}c/hr vol",
+                    "input_cost": best_f["in_cost"],
+                    "sell_price": best_f["net_sell"],
+                    "profit": best_f["profit"],
+                    "roi_pct": best_f["roi_pct"],
+                    "change_7d": top_f["change_7d"],
+                    "chaos": best_f["net_sell"],
+                    "divine": round(best_f["net_sell"] / div_c, 2),
+                    "list_pricing": _make_list_pricing(best_f["avg_sell_unit"], div_c, best_f["in_cost"]),
+                    "summary": f"Buy {cheapest_f['name']} (≤ {best_f['max_buy_unit']:.1f}c) + {lf_amt} {lf_key.title()} LF ({lf_c:.1f}c/roll) → KEEP {keep_s} = +{best_f['profit']:.1f}c net!",
+                    "steps": [
+                        f"1) Buy {cheapest_f['name']} on Faustus at ≤ {best_f['max_buy_unit']:.1f}c (live {cheapest_f['chaos']:.1f}c).",
+                        f"2) Harvest swap ({lf_amt} {lf_key.title()} LF ≈ {lf_c:.1f}c/click — exact 1-in-3 uniform odds).",
+                        f"3) Stop & sell when hitting: {keep_s}.",
+                    ],
+                    "tips": ["Only buy fragments at or below Max Safe Buy Price so Faustus spread never eats the profit."],
+                    "est_note": f"8% spread baked in · {lf_amt} {lf_key.title()} LF = {lf_c:.1f}c",
+                    "score": _compute_opportunity_score(best_f["profit"] * 2.0, best_f["roi_pct"], top_f["velocity_tier"], top_f["change_7d"], "low_var"),
+                }
+            )
+
+    # 1e. ZERO-RNG Liquid 3-to-1 Shrieking -> Deafening Vendor Arbitrage (BOTH input AND output must be liquid + beat 8% spread!)
     for kind, d_item in deaf_by_kind.items():
         s_item = shriek.get(kind)
-        if not s_item or d_item["volume_chaos"] < 300:
+        if not s_item or s_item["volume_chaos"] < 150 or d_item["volume_chaos"] < 300:
             continue
-        in_cost = round(3.0 * s_item["chaos"], 2)
-        sell_c = d_item["chaos"]
-        profit = round(sell_c - in_cost, 2)
+        adj_in = round(3.0 * s_item["chaos"] * ARB_BUY_SPREAD, 2)
+        adj_out = round(d_item["chaos"] * ARB_SELL_SPREAD, 2)
+        profit = round(adj_out - adj_in, 2)
         if profit >= 1.5:
-            roi = round((profit / max(0.5, in_cost)) * 100.0, 1)
+            roi = round((profit / max(0.5, adj_in)) * 100.0, 1)
+            max_buy_shriek = round(adj_out / (3.0 * ARB_BUY_SPREAD), 2)
             vel = d_item["velocity_tier"]
             opps.append(
                 {
@@ -350,90 +912,47 @@ def scan_profit_playbook(
                     "search_term": d_item["name"],
                     "method_group": "arbitrage",
                     "category": "3-to-1 Essence Flip",
+                    "consistency_tier": "guaranteed",
+                    "consistency_label": "🟢 Zero-RNG",
+                    "max_buy_unit": f"≤ {max_buy_shriek:.2f}c / Shrieking",
                     "effort": "low",
                     "velocity_tier": vel,
-                    "velocity_label": f"Faustus {int(d_item['volume_chaos']):,}c vol",
-                    "input_cost": in_cost,
-                    "sell_price": sell_c,
+                    "velocity_label": f"Faustus {int(d_item['volume_chaos']):,}c/hr vol",
+                    "input_cost": adj_in,
+                    "sell_price": adj_out,
                     "profit": profit,
                     "roi_pct": roi,
                     "change_7d": d_item["change_7d"],
-                    "chaos": sell_c,
+                    "chaos": d_item["chaos"],
                     "divine": d_item["divine"],
-                    "list_pricing": _make_list_pricing(sell_c, div_c, in_cost),
-                    "summary": f"Buy 3× Shrieking ({s_item['chaos']:.1f}c ea = {in_cost:.1f}c) → vendor to 1× Deafening → sell {sell_c:.1f}c on Faustus.",
+                    "list_pricing": _make_list_pricing(d_item["chaos"], div_c, adj_in),
+                    "summary": f"Buy 3× Shrieking (≤ {max_buy_shriek:.2f}c ea, net w/ spread {adj_in:.1f}c) → vendor 3-to-1 → sell Deafening (net {adj_out:.1f}c) = +{profit:.1f}c guaranteed.",
                     "steps": [
-                        f"1) Place Faustus Buy Order for Shrieking Essence of {kind} at ~{s_item['chaos']:.1f}c (3× = {in_cost:.1f}c).",
-                        f"2) Vendor 3-to-1 (or click Upgrade in Essence Tab) into {d_item['name']}.",
-                        f"3) Sell {d_item['name']} on Faustus at ~{_fmt_price(sell_c, div_c)} (instant zero-whisper turnover!).",
+                        f"1) Place Faustus Buy Order for Shrieking Essence of {kind} at ≤ {max_buy_shriek:.2f}c ea (live {s_item['chaos']:.2f}c; vol {int(s_item['volume_chaos']):,}c/hr).",
+                        f"2) Upgrade 3-to-1 in your Essence Tab into {d_item['name']}.",
+                        f"3) Cash out {d_item['name']} on Faustus at ~{_fmt_price(d_item['chaos'], div_c)}.",
                     ],
                     "tips": [
-                        "Zero RNG — guaranteed chaos per click as long as Shrieking stays cheaper than 1/3 Deafening.",
+                        "Zero RNG — BOTH input and output volumes verified liquid, with 8% Faustus spread already subtracted!",
                     ],
-                    "est_note": f"Live volume: {int(d_item['volume_chaos']):,}c/hr on Faustus · 1 div = {div_c:.0f}c",
-                    "score": _compute_opportunity_score(profit * 5.0, roi, vel, d_item["change_7d"]),
+                    "est_note": f"Shrieking vol: {int(s_item['volume_chaos']):,}c/hr · Deafening vol: {int(d_item['volume_chaos']):,}c/hr",
+                    "score": _compute_opportunity_score(profit * 5.0, roi, vel, d_item["change_7d"], "guaranteed"),
                 }
             )
 
-    # 1b. Live Harvest Deafening Essence Reroll EV (stack of 9 = 30 Primal LF!)
-    if len(deaf) >= 12:
-        deaf_sorted = sorted(deaf, key=lambda x: x["chaos"])
-        cheapest_pool = [e for e in deaf_sorted if e["volume_chaos"] >= 100] or deaf_sorted[:4]
-        cheapest = cheapest_pool[0]
-        others = [e for e in deaf if e["name"] != cheapest["name"]]
-        avg_other = sum(e["chaos"] for e in others) / len(others)
-        reroll_per_unit = (30.0 * rates["primal"]) / 9.0
-        in_stack = round((cheapest["chaos"] * 9.0) + (30.0 * rates["primal"]), 1)
-        ev_stack = round(avg_other * 9.0, 1)
-        profit_stack = round(ev_stack - in_stack, 1)
-        if profit_stack >= 5.0:
-            roi = round((profit_stack / max(1.0, in_stack)) * 100.0, 1)
-            top3 = sorted(deaf, key=lambda x: x["chaos"], reverse=True)[:4]
-            top_str = ", ".join(f"{t['name'].removeprefix('Deafening Essence of ')} ({t['chaos']:.0f}c)" for t in top3)
-            opps.append(
-                {
-                    "id": "harvest_deaf_essence",
-                    "name": f"Harvest Reroll 9× {cheapest['name'].removeprefix('Deafening Essence of ')} Essences",
-                    "search_term": top3[0]["name"],
-                    "method_group": "arbitrage",
-                    "category": "Harvest Essence Arbitrage",
-                    "effort": "low",
-                    "velocity_tier": "blazing",
-                    "velocity_label": "🔥 Faustus Instant",
-                    "input_cost": in_stack,
-                    "sell_price": ev_stack,
-                    "profit": profit_stack,
-                    "roi_pct": roi,
-                    "change_7d": top3[0]["change_7d"],
-                    "chaos": ev_stack,
-                    "divine": round(ev_stack / div_c, 2),
-                    "list_pricing": _make_list_pricing(top3[0]["chaos"], div_c, cheapest["chaos"] + reroll_per_unit),
-                    "summary": f"9× {cheapest['name'].removeprefix('Deafening Essence of ')} ({cheapest['chaos']:.1f}c ea) + 30 Primal LF ({30*rates['primal']:.1f}c) → EV {ev_stack:.0f}c/stack (+{profit_stack:.0f}c).",
-                    "steps": [
-                        f"1) Buy cheapest Deafening stacks on Faustus ({cheapest['name']} @ {cheapest['chaos']:.1f}c ea; 9× = {cheapest['chaos']*9:.0f}c).",
-                        f"2) Harvest bench: 'Change a stack of Essences' (30 Primal LF ≈ {30*rates['primal']:.1f}c per stack of 9!).",
-                        f"3) Stop & sell on Faustus whenever you hit top tiers: {top_str}.",
-                    ],
-                    "tips": [
-                        "Always reroll full stacks of 9 — Harvest charges 30 Primal Lifeforce per stack, not per essence!",
-                    ],
-                    "est_note": f"Avg other Deafening = {avg_other:.1f}c · Primal LF = {rates['primal']:.2f}c",
-                    "score": _compute_opportunity_score(profit_stack, roi, "blazing", 10.0),
-                }
-            )
-
-    # 1c. Live 3-to-1 Oil Vendor Arbitrage (starts at ~2c!)
-    oil_rows = _parse_exchange_items(raws.get(("Oil", True), {}), "Oil", div_c)
+    # 1f. ZERO-RNG Liquid 3-to-1 Oil Vendor Arbitrage (BOTH sides liquid + beats 8% spread!)
     oil_map = {o["name"]: o for o in oil_rows}
     for i in range(len(OIL_LADDER) - 1):
         lo = oil_map.get(OIL_LADDER[i])
         hi = oil_map.get(OIL_LADDER[i + 1])
-        if not lo or not hi or hi["volume_chaos"] < 120:
+        if not lo or not hi or lo["volume_chaos"] < 150 or hi["volume_chaos"] < 200:
             continue
-        in_c = round(3.0 * lo["chaos"], 2)
-        profit = round(hi["chaos"] - in_c, 2)
-        if profit >= 1.0:
-            roi = round((profit / max(0.5, in_c)) * 100.0, 1)
+        adj_in = round(3.0 * lo["chaos"] * ARB_BUY_SPREAD, 2)
+        adj_out = round(hi["chaos"] * ARB_SELL_SPREAD, 2)
+        profit = round(adj_out - adj_in, 2)
+        if profit >= 1.5:
+            roi = round((profit / max(0.5, adj_in)) * 100.0, 1)
+            max_buy_lo = round(adj_out / (3.0 * ARB_BUY_SPREAD), 2)
             vel = hi["velocity_tier"]
             opps.append(
                 {
@@ -442,78 +961,34 @@ def scan_profit_playbook(
                     "search_term": hi["name"],
                     "method_group": "arbitrage",
                     "category": "3-to-1 Oil Flip",
+                    "consistency_tier": "guaranteed",
+                    "consistency_label": "🟢 Zero-RNG",
+                    "max_buy_unit": f"≤ {max_buy_lo:.2f}c / {lo['name'].split()[0]}",
                     "effort": "low",
                     "velocity_tier": vel,
-                    "velocity_label": f"Faustus {int(hi['volume_chaos']):,}c vol",
-                    "input_cost": in_c,
-                    "sell_price": hi["chaos"],
+                    "velocity_label": f"Faustus {int(hi['volume_chaos']):,}c/hr vol",
+                    "input_cost": adj_in,
+                    "sell_price": adj_out,
                     "profit": profit,
                     "roi_pct": roi,
                     "change_7d": hi["change_7d"],
                     "chaos": hi["chaos"],
                     "divine": hi["divine"],
-                    "list_pricing": _make_list_pricing(hi["chaos"], div_c, in_c),
-                    "summary": f"3× {lo['name']} ({lo['chaos']:.1f}c ea = {in_c:.1f}c) → vendor into 1× {hi['name']} ({hi['chaos']:.1f}c).",
+                    "list_pricing": _make_list_pricing(hi["chaos"], div_c, adj_in),
+                    "summary": f"3× {lo['name']} (≤ {max_buy_lo:.2f}c ea, net {adj_in:.1f}c) → vendor 3-to-1 into {hi['name']} (net {adj_out:.1f}c) = +{profit:.1f}c guaranteed.",
                     "steps": [
-                        f"1) Buy {lo['name']} in bulk on Faustus (~{lo['chaos']:.1f}c ea; 3× = {in_c:.1f}c).",
+                        f"1) Buy {lo['name']} via Faustus Buy Order at ≤ {max_buy_lo:.2f}c ea (live {lo['chaos']:.2f}c).",
                         f"2) Vendor 3-to-1 into {hi['name']}.",
                         f"3) Sell {hi['name']} on Faustus at ~{_fmt_price(hi['chaos'], div_c)}.",
                     ],
-                    "tips": ["Guaranteed risk-free vendor spread — check Faustus live buy/sell spread before placing big orders."],
-                    "est_note": f"Live Faustus vol: {int(hi['volume_chaos']):,}c",
-                    "score": _compute_opportunity_score(profit * 4.0, roi, vel, hi["change_7d"]),
+                    "tips": ["Guaranteed risk-free vendor spread — both tiers verified liquid after 8% spread!"],
+                    "est_note": f"Input vol: {int(lo['volume_chaos']):,}c/hr · Output vol: {int(hi['volume_chaos']):,}c/hr",
+                    "score": _compute_opportunity_score(profit * 4.0, roi, vel, hi["change_7d"], "guaranteed"),
                 }
             )
-
-    # 1d. Live Harvest Fossil & Delirium Orb Reroll EV
-    for cat_name, lf_key, stack_sz, label in [
-        ("Fossil", "wild", 10, "Harvest Fossil Reroll"),
-        ("DeliriumOrb", "primal", 10, "Harvest Delirium Orb Reroll"),
-    ]:
-        rows = [x for x in _parse_exchange_items(raws.get((cat_name, True), {}), cat_name, div_c) if x["chaos"] > 0]
-        if len(rows) >= 6:
-            rows_sorted = sorted(rows, key=lambda x: x["chaos"])
-            cheap_pool = [x for x in rows_sorted if x["volume_chaos"] >= 50] or rows_sorted[:3]
-            cheap = cheap_pool[0]
-            others = [x for x in rows if x["name"] != cheap["name"]]
-            avg_o = sum(x["chaos"] for x in others) / len(others)
-            lf_c = 30.0 * rates[lf_key]
-            in_c = round(cheap["chaos"] * stack_sz + lf_c, 1)
-            ev_c = round(avg_o * stack_sz, 1)
-            profit = round(ev_c - in_c, 1)
-            if profit >= 8.0:
-                roi = round((profit / max(1.0, in_c)) * 100.0, 1)
-                top3 = sorted(rows, key=lambda x: x["chaos"], reverse=True)[:3]
-                top_s = ", ".join(f"{t['name']} ({t['chaos']:.0f}c)" for t in top3)
-                opps.append(
-                    {
-                        "id": f"harvest_{cat_name.lower()}",
-                        "name": f"{label} ({stack_sz}× {cheap['name']})",
-                        "search_term": top3[0]["name"],
-                        "method_group": "arbitrage",
-                        "category": label,
-                        "effort": "low",
-                        "velocity_tier": "fast",
-                        "velocity_label": "⚡ Faustus Bulk",
-                        "input_cost": in_c,
-                        "sell_price": ev_c,
-                        "profit": profit,
-                        "roi_pct": roi,
-                        "change_7d": top3[0]["change_7d"],
-                        "chaos": ev_c,
-                        "divine": round(ev_c / div_c, 2),
-                        "list_pricing": _make_list_pricing(top3[0]["chaos"], div_c, cheap["chaos"] + lf_c / stack_sz),
-                        "summary": f"{stack_sz}× {cheap['name']} ({cheap['chaos']:.1f}c) + 30 {lf_key.title()} LF ({lf_c:.1f}c) → EV {ev_c:.0f}c (+{profit:.0f}c).",
-                        "steps": [
-                            f"1) Buy cheap bulk {cheap['name']} on Faustus (~{cheap['chaos']:.1f}c ea; {stack_sz}× = {cheap['chaos']*stack_sz:.0f}c).",
-                            f"2) Harvest reroll full stacks of {stack_sz} (30 {lf_key.title()} LF ≈ {lf_c:.1f}c/stack).",
-                            f"3) Keep & sell top winners on Faustus: {top_s}.",
-                        ],
-                        "tips": [f"Always reroll full stacks of {stack_sz} so Lifeforce cost per unit stays tiny."],
-                        "est_note": f"Avg other = {avg_o:.1f}c · {lf_key.title()} LF = {rates[lf_key]:.2f}c",
-                        "score": _compute_opportunity_score(profit, roi, "fast", top3[0]["change_7d"]),
-                    }
-                )
+    # Note: Harvest Fossil & Delirium Orb rerolls are intentionally EXCLUDED from Arbitrage
+    # because PoE 1 heavily weights rare Fossils (Faceted/Fractured/Glyphic) and rare Delirium Orbs
+    # (Diviner's/Skittering), making uniform-average EV misleading and inconsistent in practice.
 
     # =========================================================================
     # 2. LIVE SKILL GEM PLAYS (Off-hand 1/0->20/20, GCP 20/20, Vaal 21/20, Lab Transfigured!)
@@ -554,6 +1029,8 @@ def scan_profit_playbook(
                             "probe_meta": {"gem_level": 20, "gem_quality": 20},
                             "method_group": "gems",
                             "category": "Off-Hand Gem Leveling",
+                            "consistency_tier": "guaranteed",
+                            "consistency_label": "🟢 Zero-RNG",
                             "effort": "low",
                             "velocity_tier": vel,
                             "velocity_label": f"{g2020['listing_count']} listed (20/20)",
@@ -595,6 +1072,8 @@ def scan_profit_playbook(
                         "probe_meta": {"gem_level": 20, "gem_quality": 20},
                         "method_group": "gems",
                         "category": "Instant 20/20 Gem Flip",
+                        "consistency_tier": "guaranteed",
+                        "consistency_label": "🟢 Zero-RNG",
                         "effort": "low",
                         "velocity_tier": vel,
                         "velocity_label": f"{g2020['listing_count']} listed (20/20)",
@@ -635,6 +1114,8 @@ def scan_profit_playbook(
                         "probe_meta": {"gem_level": 21, "gem_quality": 20},
                         "method_group": "gems",
                         "category": "Vaal 21/20 Gem EV",
+                        "consistency_tier": "medium_var",
+                        "consistency_label": "🟠 Vaal RNG (1-in-8)",
                         "effort": "medium",
                         "velocity_tier": vel,
                         "velocity_label": f"{g2120['listing_count']} listed (21/20c)",
@@ -718,6 +1199,8 @@ def scan_profit_playbook(
                 "search_term": base_nm,
                 "method_group": "craft",
                 "category": "Cluster Profit Craft",
+                "consistency_tier": "high_var" if eff == "high" else "medium_var",
+                "consistency_label": "🔴 Craft RNG" if eff == "high" else "🟠 Craft RNG",
                 "effort": eff,
                 "velocity_tier": vel,
                 "velocity_label": f"{lc} bases listed · {cl['change_7d']:+.0f}% 7d",
@@ -770,6 +1253,8 @@ def scan_profit_playbook(
                     "search_term": r["name"],
                     "method_group": "farm",
                     "category": f"Hot {r['category']}",
+                    "consistency_tier": "low_var",
+                    "consistency_label": "🟡 Faustus Spread / Farm",
                     "effort": "low",
                     "velocity_tier": vel,
                     "velocity_label": f"🔥 {int(r['volume_chaos']):,}c/hr Faustus vol",
@@ -1060,26 +1545,24 @@ def build_craft_guide(
         est_note = f"30 Primal LF ≈ {reroll_c}c/stack · 1 div = {rates['divine']:.0f}c"
 
     elif "fossil" in cat_l or "fossil" in nm_l:
-        method = "Harvest Fossil Reroll & Bulk Flip"
-        reroll_c = round(30 * rates["wild"], 1)
+        method = "Delve Farming & Bulk Faustus Flip"
         steps = [
-            "1) Buy cheap bulk Fossils on Faustus Currency Exchange.",
-            f"2) Harvest 'Change a stack of Fossils' (30 Wild LF ≈ {reroll_c}c/stack) into Dense/Shuddering/Sanctified/Faceted.",
-            "3) Sell in bulk stacks for Divines on Faustus.",
+            "1) Target-farm in Delve or place low Faustus Chaos Buy Orders during off-peak hours.",
+            "2) Sell in full bulk stacks for Divines on Faustus (bulk stacks carry a 10–20% premium).",
+            "3) CAUTION: Avoid Harvest Fossil rerolling for profit — PoE 1 heavily weights rare Fossils (Faceted/Fractured/Glyphic) so uniform EV is a trap!",
         ]
         tips = ["Selling full stacks for Divines commands a 10–20% bulk premium."]
-        est_note = f"30 Wild LF ≈ {reroll_c}c/stack · 1 div = {rates['divine']:.0f}c"
+        est_note = f"1 div = {rates['divine']:.0f}c (Harvest Fossil rerolls are rarity-weighted!)"
 
     elif "delirium" in cat_l or "delirium orb" in nm_l:
-        method = "Harvest Delirium Orb Reroll"
-        reroll_c = round(30 * rates["primal"], 1)
+        method = "Delirium Farming & Bulk Faustus Flip"
         steps = [
-            "1) Buy cheap Delirium Orbs in stacks of 10 on Faustus.",
-            f"2) Harvest reroll stacks (30 Primal LF ≈ {reroll_c}c/stack of 10) into Fine/Skittering/Diviner's/Foreboding.",
-            "3) List winners on Faustus for instant turnover.",
+            "1) Farm Delirium Mirrors / Simulacrum or place Chaos Buy Orders for meta orbs (Diviner's/Skittering/Fine) on Faustus.",
+            "2) Sell in bulk stacks of 10 on Faustus for fast turnover.",
+            "3) CAUTION: Avoid Harvest Delirium Orb rerolling for profit — Diviner's and Skittering are heavily weighted against the player (~1 in 200+).",
         ]
-        tips = ["Reroll in full stacks of 10 to minimize Lifeforce cost per orb."]
-        est_note = f"30 Primal LF ≈ {reroll_c}c/stack"
+        tips = ["Stick to Harvest Essence rerolls (uniform odds!) instead of weighted Delirium Orb rerolls."]
+        est_note = f"1 div = {rates['divine']:.0f}c (Harvest Deli Orb rerolls are rarity-weighted!)"
 
     elif "oil" in cat_l or nm_l.endswith(" oil"):
         method = "3-to-1 Oil Upgrade & Faustus Spread"
