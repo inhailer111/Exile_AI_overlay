@@ -1544,6 +1544,18 @@ body {
   font-size: 11px;
   color: #bae6fd;
 }
+.radar-sync-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.radar-sync-status-wrap {
+  font-size: 10.5px;
+  padding-bottom: 6px;
+  white-space: nowrap;
+}
 .radar-details {
   font-size: 11.5px;
   color: var(--text-muted);

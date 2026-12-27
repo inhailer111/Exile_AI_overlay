@@ -408,7 +408,10 @@
         <div class="card form-grid">
           <div class="card-head">
             <span>Profit &amp; ROI Radar</span>
-            <span id="radarMetaBadge" class="muted">On-demand · starts at 2c</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span id="radarMetaBadge" class="muted">Not synced yet</span>
+              <button type="button" id="radarQuickSyncBtn" class="mini-btn gold" title="Pull latest live prices right now">🔄 Sync Now</button>
+            </div>
           </div>
 
           <!-- Method Tabs -->
@@ -458,9 +461,25 @@
               </div>
             </div>
 
+            <div class="radar-sync-row">
+              <div class="field" style="flex:1;">
+                <label for="radarAutoSyncSelect">Auto-Sync While HUD Is Open</label>
+                <select id="radarAutoSyncSelect">
+                  <option value="0">Off (Manual Sync Only)</option>
+                  <option value="5">Fast (Every 5 min)</option>
+                  <option value="15" selected>Frequent (Every 15 min)</option>
+                  <option value="30">Every 30 min</option>
+                  <option value="60">Hourly (Every 60 min)</option>
+                </select>
+              </div>
+              <div class="radar-sync-status-wrap">
+                <span id="radarSyncStatus" class="muted">Live prices ready</span>
+              </div>
+            </div>
+
             <div class="row-actions">
               <button type="button" id="radarScanBtn" class="primary-btn">Scan Live Profit</button>
-              <button type="button" id="radarRefreshBtn" class="secondary-btn" title="Bypass 10m cache and pull fresh live prices">Force Fresh</button>
+              <button type="button" id="radarRefreshBtn" class="secondary-btn" title="Bypass 3m cache and pull fresh live prices immediately">🔄 Force Sync</button>
             </div>
           </div>
 

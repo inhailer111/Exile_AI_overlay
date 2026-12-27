@@ -1934,8 +1934,59 @@
       showToast("Notes saved to notes.md!");
     });
 
-    /* ===================== DYNAMIC PROFIT & ROI RADAR (ON-DEMAND) ===================== */
+    /* ===================== DYNAMIC PROFIT & ROI RADAR (ON-DEMAND + LIVE AUTO-SYNC) ===================== */
     let radarMethod = "all";
+    let radarHasScanned = false;
+    let radarLastSyncedAt = null; // epoch ms of underlying price data
+    let radarAutoSyncTimer = null;
+    let radarSyncInFlight = false;
+
+    function updateRadarSyncBadge() {
+      const el = $("radarSyncStatus");
+      if (!el) return;
+      if (!radarLastSyncedAt) {
+        el.textContent = "Click Sync Now for live prices";
+        return;
+      }
+      const ageSec = Math.max(0, Math.floor((Date.now() - radarLastSyncedAt) / 1000));
+      const d = new Date(radarLastSyncedAt);
+      const hhmm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      let ago = "just now";
+      if (ageSec >= 3600) ago = `${Math.floor(ageSec / 3600)}h ${Math.floor((ageSec % 3600) / 60)}m ago`;
+      else if (ageSec >= 60) ago = `${Math.floor(ageSec / 60)}m ago`;
+      else if (ageSec >= 10) ago = `${ageSec}s ago`;
+      const mins = Number($("radarAutoSyncSelect")?.value || "0");
+      const nextTxt = mins > 0 ? ` · Auto ${mins === 60 ? "1h" : `${mins}m`}` : " · Manual";
+      el.textContent = `Synced ${hhmm} (${ago})${nextTxt}`;
+    }
+
+    function scheduleRadarAutoSync() {
+      if (radarAutoSyncTimer) {
+        clearInterval(radarAutoSyncTimer);
+        radarAutoSyncTimer = null;
+      }
+      const mins = Number($("radarAutoSyncSelect")?.value || "0");
+      try {
+        localStorage.setItem("exile_ai_radar_autosync_min", String(mins));
+      } catch (_) {}
+      updateRadarSyncBadge();
+      if (mins > 0) {
+        radarAutoSyncTimer = setInterval(() => {
+          if (radarMethod === "sales" || radarSyncInFlight) return;
+          runRadarScan(true, true);
+        }, mins * 60 * 1000);
+      }
+    }
+
+    // Restore saved auto-sync preference (defaults to Every 15 min)
+    try {
+      const savedSync = localStorage.getItem("exile_ai_radar_autosync_min");
+      if (savedSync !== null && $("radarAutoSyncSelect")) {
+        $("radarAutoSyncSelect").value = savedSync;
+      }
+    } catch (_) {}
+    scheduleRadarAutoSync();
+    setInterval(updateRadarSyncBadge, 15000);
 
     function fmtChaosShort(c, divC) {
       const n = Number(c || 0);
@@ -2119,14 +2170,25 @@
       return card;
     }
 
-    async function runRadarScan(forceRefresh = false) {
+    async function runRadarScan(forceRefresh = false, silent = false) {
+      if (radarSyncInFlight) return;
+      radarSyncInFlight = true;
       const area = $("radarResultsArea");
       const league = $("leagueSelect")?.value || state.config?.league || "Covens";
       const effort = $("radarEffortSelect")?.value || "all";
       const sortBy = $("radarSortSelect")?.value || "score";
       const minC = $("radarMinC")?.value || "2";
       const maxC = $("radarMaxC")?.value || "5000";
-      area.innerHTML = `<div class="card"><span class="thinking-dots">Scanning live ${escapeHtml(league)} economy for top ROI &amp; fast-selling plays...</span></div>`;
+      const quickBtn = $("radarQuickSyncBtn");
+      const refBtn = $("radarRefreshBtn");
+      if (quickBtn) {
+        quickBtn.disabled = true;
+        quickBtn.textContent = "⏳ Syncing...";
+      }
+      if (refBtn) refBtn.disabled = true;
+      if (!silent || !radarHasScanned) {
+        area.innerHTML = `<div class="card"><span class="thinking-dots">${forceRefresh ? "Syncing fresh live" : "Scanning live"} ${escapeHtml(league)} prices...</span></div>`;
+      }
       try {
         const qs = new URLSearchParams({
           league,
@@ -2139,6 +2201,9 @@
           refresh: forceRefresh ? "1" : "0",
         });
         const data = await api(`/api/radar/scan?${qs.toString()}`);
+        radarHasScanned = true;
+        radarLastSyncedAt = data.data_synced_at ? data.data_synced_at * 1000 : Date.now();
+        updateRadarSyncBadge();
         const divC = data.divine_chaos || 225;
         if ($("radarMetaBadge")) {
           $("radarMetaBadge").textContent = `${data.league} · 1 div = ${divC}c · ${data.total_matches} plays`;
@@ -2171,8 +2236,20 @@
             area.appendChild(buildRadarOpportunityCard(it, league, divC, false, top3.length + idx + 1));
           });
         }
+        if (forceRefresh && !silent) {
+          showToast(`Synced live ${data.league} prices (${data.total_matches} plays)`);
+        }
       } catch (err) {
-        area.innerHTML = `<div class="card"><div class="toast error">${escapeHtml(err.message)}</div></div>`;
+        if (!silent) {
+          area.innerHTML = `<div class="card"><div class="toast error">${escapeHtml(err.message)}</div></div>`;
+        }
+      } finally {
+        radarSyncInFlight = false;
+        if (quickBtn) {
+          quickBtn.disabled = false;
+          quickBtn.textContent = "🔄 Sync Now";
+        }
+        if (refBtn) refBtn.disabled = false;
       }
     }
 
@@ -2233,6 +2310,9 @@
         const isSales = radarMethod === "sales";
         $("radarMarketControls")?.classList.toggle("hidden", isSales);
         $("radarSalesControls")?.classList.toggle("hidden", !isSales);
+        if (!isSales && radarHasScanned) {
+          runRadarScan(false);
+        }
       });
     });
 
@@ -2244,6 +2324,19 @@
       });
     });
 
+    $("radarAutoSyncSelect")?.addEventListener("change", () => {
+      scheduleRadarAutoSync();
+      const mins = Number($("radarAutoSyncSelect")?.value || "0");
+      showToast(mins > 0 ? `Radar auto-sync set to every ${mins === 60 ? "1 hour" : `${mins} min`}` : "Radar auto-sync turned off (Manual Sync)");
+    });
+
+    $("radarQuickSyncBtn")?.addEventListener("click", () => {
+      if (radarMethod === "sales") {
+        runMyListingsCheck();
+      } else {
+        runRadarScan(true);
+      }
+    });
     $("radarScanBtn")?.addEventListener("click", () => runRadarScan(false));
     $("radarRefreshBtn")?.addEventListener("click", () => runRadarScan(true));
     $("radarCheckSalesBtn")?.addEventListener("click", runMyListingsCheck);

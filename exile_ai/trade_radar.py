@@ -25,7 +25,7 @@ from typing import Any
 from .config import DATA_DIR, ensure_dirs
 from .poe_trade import TradeError, build_trade_query, search_trade
 
-CACHE_TTL = 10 * 60  # 10 min cache (bypassed on Force Fresh)
+CACHE_TTL = 3 * 60  # 3 min cache (bypassed immediately on Sync Now / force_refresh)
 _RAW_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 EXCHANGE_CATEGORIES = (
@@ -466,8 +466,29 @@ def scan_profit_playbook(
     effort_f = (effort or "all").lower().strip()
     sort_f = (sort_by or "score").lower().strip()
 
-    tasks: list[tuple[str, bool]] = [(c, True) for c in EXCHANGE_CATEGORIES]
-    tasks.extend((c, False) for c in STASH_CATEGORIES)
+    # Only fetch the poe.ninja endpoints actually required for the selected method so live syncs stay super fast!
+    if method_f == "arbitrage":
+        tasks = [
+            ("Currency", True),
+            ("Fragment", True),
+            ("DivinationCard", True),
+            ("Essence", True),
+            ("Oil", True),
+            ("UniqueAccessory", False),
+            ("UniqueArmour", False),
+            ("UniqueJewel", False),
+            ("UniqueFlask", False),
+            ("UniqueWeapon", False),
+        ]
+    elif method_f == "gems":
+        tasks = [("Currency", True), ("SkillGem", False)]
+    elif method_f == "craft":
+        tasks = [("Currency", True), ("ClusterJewel", False)]
+    elif method_f == "farm":
+        tasks = [(c, True) for c in EXCHANGE_CATEGORIES]
+    else:
+        tasks = [(c, True) for c in EXCHANGE_CATEGORIES]
+        tasks.extend((c, False) for c in STASH_CATEGORIES)
 
     raws: dict[tuple[str, bool], dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=10) as pool:
@@ -480,6 +501,17 @@ def scan_profit_playbook(
                 raws[key] = fut.result()
             except Exception:
                 raws[key] = {}
+
+    # Compute actual freshness timestamp from underlying cache entries
+    now_ts = time.time()
+    cache_timestamps = []
+    for c, is_ex in tasks:
+        ckey = f"radar_{'exch' if is_ex else 'stash'}_{league.lower()}_{c.lower()}"
+        ent = _RAW_CACHE.get(ckey)
+        if ent:
+            cache_timestamps.append(ent[0])
+    data_ts = min(cache_timestamps) if cache_timestamps else now_ts
+    cache_age_sec = max(0, int(round(now_ts - data_ts)))
 
     rates = _get_material_rates(raws.get(("Currency", True), {}))
     div_c = rates["divine"]
@@ -1332,7 +1364,10 @@ def scan_profit_playbook(
         "divine_chaos": round(div_c, 1),
         "gcp_chaos": round(gcp_c, 2),
         "rates": {k: round(v, 2) for k, v in rates.items()},
-        "scanned_at": time.time(),
+        "scanned_at": now_ts,
+        "data_synced_at": data_ts,
+        "cache_age_sec": cache_age_sec,
+        "fresh_pull": bool(force_refresh or cache_age_sec <= 5),
         "total_matches": len(filtered),
         "top3": top3,
         "items": rest,
