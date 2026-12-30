@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import DATA_DIR, ensure_dirs, load_config
+from .http_pool import PoolHTTPError, PoolNetworkError, http_request_json
 
 log = logging.getLogger("exile_ai.poe_trade")
 
@@ -55,24 +56,18 @@ def _http_json(
     if poesessid:
         headers["Cookie"] = f"POESESSID={poesessid}"
 
-    data = None
-    if payload is not None:
-        headers["Content-Type"] = "application/json"
-        data = json.dumps(payload).encode("utf-8")
-
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return json.loads(raw)
-    except urllib.error.HTTPError as exc:
-        body = ""
-        try:
-            body = exc.read().decode("utf-8", errors="replace")
-        except OSError as read_exc:
-            log.debug("Failed reading PoE Trade error body: %s", read_exc)
+        return http_request_json(
+            url,
+            method=method,
+            headers=headers,
+            payload=payload,
+            timeout=timeout,
+        )
+    except PoolHTTPError as exc:
+        body = exc.body or ""
         if exc.code == 429:
-            retry_after = exc.headers.get("Retry-After", "a few")
+            retry_after = exc.headers.get("Retry-After") or exc.headers.get("retry-after") or "a few"
             raise TradeError(
                 f"PoE Trade API rate limit hit (HTTP 429). Wait {retry_after} seconds and retry."
             ) from exc
@@ -90,12 +85,12 @@ def _http_json(
                     msg = f"{msg}: {err_detail.get('message', err_detail)}"
                 else:
                     msg = f"{msg}: {err_detail}"
-        except Exception:
+        except json.JSONDecodeError:
             if body:
                 msg = f"{msg}: {body[:200]}"
         raise TradeError(msg) from exc
-    except urllib.error.URLError as exc:
-        raise TradeError(f"Could not reach pathofexile.com: {exc.reason}") from exc
+    except PoolNetworkError as exc:
+        raise TradeError(f"Could not reach pathofexile.com: {exc}") from exc
 
 
 def _load_cached(key: str, ttl: int, fetcher) -> Any:

@@ -11,6 +11,7 @@ import urllib.request
 from typing import Any
 
 from .config import DATA_DIR, ensure_dirs
+from .http_pool import http_request_json
 
 log = logging.getLogger("exile_ai.poe_ninja")
 
@@ -45,15 +46,14 @@ STASH_TYPES = (
 
 
 def _fetch_json(url: str, timeout: int = 12) -> dict[str, Any]:
-    req = urllib.request.Request(
+    return http_request_json(
         url,
         headers={
             "User-Agent": "ExileAI-Overlay/2.0 (local-companion)",
             "Accept": "application/json",
         },
+        timeout=timeout,
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
 def _load_category(league: str, category: str, is_exchange: bool) -> list[dict[str, Any]]:

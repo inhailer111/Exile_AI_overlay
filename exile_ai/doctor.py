@@ -97,7 +97,21 @@ def run_doctor() -> int:
         if missing_x11:
             print(f"         Install tip: sudo apt install -y {' '.join(missing_x11)}")
 
-    # 5. Local PoB Redux / builds directory
+    # 5. Optional sub-second local OCR & image compression helpers (for GFN F8 fast-path)
+    from .fast_pricecheck import detect_local_ocr_engine
+
+    ocr_engine = detect_local_ocr_engine()
+    if ocr_engine:
+        ok("Local Fast OCR", f"{ocr_engine} (sub-second F8 price check active)")
+    else:
+        warn("Local Fast OCR", "Not installed — optional: sudo apt install -y tesseract-ocr (falls back to Vision)")
+
+    if shutil.which("ffmpeg") or shutil.which("convert"):
+        ok("Image Crop/JPEG", shutil.which("ffmpeg") or shutil.which("convert") or "")
+    else:
+        warn("Image Crop/JPEG", "ffmpeg/ImageMagick missing — F8 will upload uncompressed PNG")
+
+    # 6. Local PoB Redux / builds directory
     builds = list_local_builds()
     if builds:
         ok("PoB XML builds", f"{len(builds)} build(s) found (latest: {builds[0]['name']})")

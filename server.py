@@ -37,6 +37,7 @@ from exile_ai.db import (
     init_db,
     list_sessions,
 )
+from exile_ai.fast_pricecheck import fast_price_check_image
 from exile_ai.ag_sdk_agent import chat_with_antigravity_sdk, sdk_is_installed
 from exile_ai.gemini_client import GeminiError, chat_with_gemini, list_available_models
 from exile_ai.hud_bridge import (
@@ -610,6 +611,7 @@ class ExileHandler(BaseHTTPRequestHandler):
             user_text = str(body.get("message") or "").strip()
             image_b64 = body.get("image_base64")
             image_mime = str(body.get("image_mime") or "image/png")
+            stream_id = str(body.get("stream_id") or "").strip()
 
             if not user_text and not image_b64:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Empty message"})
@@ -629,6 +631,15 @@ class ExileHandler(BaseHTTPRequestHandler):
                 meta=user_meta or None,
             )
 
+            on_tok = None
+            if stream_id:
+                def _push_delta(delta: str) -> None:
+                    broadcast_sse(
+                        "chat_stream",
+                        {"stream_id": stream_id, "session_id": session_id, "delta": delta},
+                    )
+                on_tok = _push_delta
+
             try:
                 if cfg.get("agent_engine") == "antigravity_sdk" and not image_b64:
                     ai_out = chat_with_antigravity_sdk(
@@ -645,6 +656,7 @@ class ExileHandler(BaseHTTPRequestHandler):
                         image_mime=image_mime,
                         game=game,
                         league=league,
+                        on_token=on_tok,
                     )
             except GeminiError as exc:
                 self._send_json(
@@ -652,6 +664,9 @@ class ExileHandler(BaseHTTPRequestHandler):
                     {"error": str(exc), "user_message": user_msg},
                 )
                 return
+
+            if stream_id:
+                broadcast_sse("chat_stream", {"stream_id": stream_id, "session_id": session_id, "done": True})
 
             assistant_meta: dict[str, Any] = {"model": ai_out.get("model")}
             if ai_out.get("trade_results"):
@@ -735,8 +750,21 @@ class ExileHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
 
+        if path == "/api/pricecheck/fast":
+            cfg = load_config()
+            img_b64 = str(body.get("image_base64") or "")
+            img_mime = str(body.get("image_mime") or "image/jpeg")
+            game = str(body.get("game") or cfg.get("game", "poe1"))
+            league = str(body.get("league") or cfg.get("league", "Standard"))
+            if not img_b64:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "image_base64 is required"})
+                return
+            res = fast_price_check_image(img_b64, image_mime=img_mime, game=game, league=league)
+            self._send_json(HTTPStatus.OK, res)
+            return
+
         if path == "/api/capture-ingest":
-            # Called by scripts/capture-tooltip.sh (GFN F7 / Ctrl+Alt+D hotkey)
+            # Called by scripts/capture-tooltip.sh (GFN F8 / Ctrl+Alt+D hotkey)
             cfg = load_config()
             kind = str(body.get("kind") or "text")
             auto_pc = bool(body.get("auto_price_check", False))
@@ -754,9 +782,23 @@ class ExileHandler(BaseHTTPRequestHandler):
                 img_mime = str(body.get("image_mime") or "image/png")
                 event_payload["image_base64"] = img_b64
                 event_payload["image_mime"] = img_mime
-                # Auto-queue straight to this Antigravity chat when listener is active (even if HUD was hidden!)
-                if auto_pc and img_b64 and is_listener_active():
-                    active_league = cfg.get("league", "Standard")
+                active_league = cfg.get("league", "Standard")
+                active_game = cfg.get("game", "poe1")
+
+                # Tier-2 sub-second local OCR fast-path (when RapidOCR or Tesseract is installed)
+                fast_res = None
+                if auto_pc and img_b64:
+                    fast_res = fast_price_check_image(
+                        img_b64,
+                        image_mime=img_mime,
+                        game=active_game,
+                        league=active_league,
+                    )
+                    if fast_res.get("ok"):
+                        event_payload["fast_result"] = fast_res
+
+                # Tier-3 fallback: auto-queue straight to Antigravity when listener is active
+                if auto_pc and img_b64 and is_listener_active() and not (fast_res and fast_res.get("ok")):
                     bp_name = (load_build_path().get("pob_build") or "").strip()
                     char_clause = f" for {bp_name}" if bp_name else " for my active build"
                     entry = enqueue_overlay_message(
@@ -765,7 +807,7 @@ class ExileHandler(BaseHTTPRequestHandler):
                         f"keep, sell, craft, or vendor it, and note if it's an upgrade{char_clause}.",
                         image_base64=img_b64,
                         image_mime=img_mime,
-                        game=cfg.get("game", "poe1"),
+                        game=active_game,
                         league=active_league,
                     )
                     event_payload["already_queued"] = True

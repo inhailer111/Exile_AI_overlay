@@ -22,6 +22,9 @@
     parsedItem: null,
     manualStatFilters: [],
     isSending: false,
+    activeStreamId: null,
+    activeStreamEl: null,
+    activeStreamText: "",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -1264,17 +1267,23 @@
       content: text || "[Item screenshot attached]",
     });
 
+    const streamId = `s_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const thinking = document.createElement("div");
     thinking.className = "msg assistant";
     thinking.innerHTML = `<div class="msg-bubble"><span class="thinking-dots">Consulting Wraeclast &amp; Trade API...</span></div>`;
     $("chatMessages").appendChild(thinking);
     $("chatMessages").scrollTop = $("chatMessages").scrollHeight;
 
+    state.activeStreamId = streamId;
+    state.activeStreamEl = thinking;
+    state.activeStreamText = "";
+
     try {
       const resp = await api("/api/chat", {
         method: "POST",
         body: {
           session_id: state.currentSessionId,
+          stream_id: streamId,
           message: text,
           image_base64: imgB64,
           image_mime: imgMime,
@@ -1282,9 +1291,13 @@
           league: $("leagueSelect").value || "Standard",
         },
       });
+      state.activeStreamId = null;
+      state.activeStreamEl = null;
       thinking.remove();
       appendMessageElement(resp.assistant_message);
     } catch (err) {
+      state.activeStreamId = null;
+      state.activeStreamEl = null;
       thinking.remove();
       appendMessageElement({
         role: "assistant",
@@ -1455,6 +1468,22 @@
     es.onerror = () => {
       $("statusDot").classList.add("offline");
     };
+    es.addEventListener("chat_stream", (ev) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        if (!state.activeStreamId || payload.stream_id !== state.activeStreamId || !state.activeStreamEl) {
+          return;
+        }
+        if (payload.delta) {
+          state.activeStreamText += payload.delta;
+          const bubble = state.activeStreamEl.querySelector(".msg-bubble");
+          if (bubble) {
+            bubble.innerHTML = renderMarkdown(state.activeStreamText);
+            $("chatMessages").scrollTop = $("chatMessages").scrollHeight;
+          }
+        }
+      } catch (_) {}
+    });
     es.addEventListener("capture", async (ev) => {
       try {
         const payload = JSON.parse(ev.data);
@@ -1467,7 +1496,17 @@
         } else if (payload.kind === "image" && payload.image_base64) {
           switchTab("chat");
           const dataUrl = `data:${payload.image_mime || "image/png"};base64,${payload.image_base64}`;
-          if (payload.already_queued && state.chatMode === "mirror") {
+          if (payload.fast_result && payload.fast_result.ok) {
+            const fr = payload.fast_result;
+            const tradeCards = fr.trade ? [fr.trade] : [];
+            appendMessageElement({
+              role: "assistant",
+              content: `**${fr.summary_text || "Instant Price Check"}**`,
+              meta: { model: `Fast OCR (${fr.engine} · ${fr.elapsed_ms}ms)`, trade_results: tradeCards },
+            });
+            setPendingImage(dataUrl, payload.image_mime || "image/jpeg");
+            showToast(`⚡ Instant Price Check in ${fr.elapsed_ms} ms!`);
+          } else if (payload.already_queued && state.chatMode === "mirror") {
             state.localSentPending.push({
               id: payload.queued_entry?.id || String(Date.now()),
               text: "📸 GFN Tooltip Captured — running automated price check...",
@@ -1477,7 +1516,7 @@
             await refreshMirror(true);
             showToast("Captured tooltip — price checking now!");
           } else {
-            setPendingImage(dataUrl, payload.image_mime || "image/png");
+            setPendingImage(dataUrl, payload.image_mime || "image/jpeg");
             showToast("GFN tooltip screenshot captured — sending for price check!");
             if (state.chatMode === "mirror" || state.config?.has_gemini_api_key) {
               const activeLeague = $("leagueSelect")?.value || state.config?.league || "Standard";

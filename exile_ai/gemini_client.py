@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
-import urllib.error
 import urllib.parse
-import urllib.request
-from typing import Any
+from typing import Any, Callable
 
 log = logging.getLogger("exile_ai.gemini")
 
 from .config import load_build_path, load_config, read_notes, save_build_path
+from .http_pool import PoolHTTPError, PoolNetworkError, http_request_json, http_stream_sse_json
 from .hud_bridge import dispatch_hud_command
 from .poe_trade import (
     TradeError,
@@ -26,6 +25,18 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 class GeminiError(RuntimeError):
     """Raised on Gemini API errors or missing credentials."""
+
+
+def _format_pool_http_error(exc: PoolHTTPError) -> GeminiError:
+    body = exc.body or ""
+    detail = body[:260]
+    try:
+        parsed = json.loads(body)
+        if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
+            detail = parsed["error"].get("message", detail)
+    except json.JSONDecodeError:
+        pass
+    return GeminiError(f"Gemini API error (HTTP {exc.code}): {detail}")
 
 
 def _gemini_request(
@@ -45,32 +56,70 @@ def _gemini_request(
         "x-goog-api-key": api_key,
         "Accept": "application/json",
     }
-    data = None
-    if payload is not None:
-        headers["Content-Type"] = "application/json"
-        data = json.dumps(payload).encode("utf-8")
-
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return json.loads(raw)
-    except urllib.error.HTTPError as exc:
-        body = ""
-        try:
-            body = exc.read().decode("utf-8", errors="replace")
-        except OSError as read_exc:
-            log.debug("Failed reading Gemini error body: %s", read_exc)
-        detail = body[:260]
-        try:
-            parsed = json.loads(body)
-            if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
-                detail = parsed["error"].get("message", detail)
-        except json.JSONDecodeError:
-            pass
-        raise GeminiError(f"Gemini API error (HTTP {exc.code}): {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise GeminiError(f"Network error contacting Gemini API: {exc.reason}") from exc
+        return http_request_json(
+            url,
+            method=method,
+            headers=headers,
+            payload=payload,
+            timeout=timeout,
+        )
+    except PoolHTTPError as exc:
+        raise _format_pool_http_error(exc) from exc
+    except PoolNetworkError as exc:
+        raise GeminiError(f"Network error contacting Gemini API: {exc}") from exc
+
+
+def _gemini_stream_generate(
+    model: str,
+    api_key: str,
+    payload: dict[str, Any],
+    *,
+    on_token: Callable[[str], None] | None = None,
+    timeout: int = 60,
+) -> dict[str, Any]:
+    """Stream Gemini SSE chunks over keep-alive HTTPS and assemble a standard response dict."""
+    if not api_key:
+        raise GeminiError(
+            "No Gemini API key configured. Add one in Settings (Google AI Studio has a free tier)."
+        )
+    enc_model = urllib.parse.quote(model, safe="")
+    url = f"{GEMINI_API_BASE}/models/{enc_model}:streamGenerateContent?alt=sse"
+    headers = {"x-goog-api-key": api_key}
+
+    merged_parts: list[dict[str, Any]] = []
+    block_reason: str | None = None
+    try:
+        for chunk in http_stream_sse_json(url, method="POST", headers=headers, payload=payload, timeout=timeout):
+            pf = chunk.get("promptFeedback") or {}
+            if pf.get("blockReason"):
+                block_reason = str(pf["blockReason"])
+            for cand in chunk.get("candidates") or []:
+                parts = (cand.get("content") or {}).get("parts") or []
+                for p in parts:
+                    if "text" in p and p["text"]:
+                        delta = str(p["text"])
+                        if on_token:
+                            on_token(delta)
+                        if merged_parts and "text" in merged_parts[-1] and "functionCall" not in merged_parts[-1]:
+                            merged_parts[-1]["text"] += delta
+                        else:
+                            merged_parts.append({"text": delta})
+                    else:
+                        merged_parts.append(p)
+    except PoolHTTPError as exc:
+        raise _format_pool_http_error(exc) from exc
+    except PoolNetworkError as exc:
+        raise GeminiError(f"Network error streaming Gemini API: {exc}") from exc
+
+    if not merged_parts:
+        return {"candidates": [], "promptFeedback": {"blockReason": block_reason or "empty"}}
+    return {"candidates": [{"content": {"role": "model", "parts": merged_parts}}]}
+
+
+def _supports_thinking_budget(model: str) -> bool:
+    m = (model or "").lower()
+    return "2.5" in m or "thinking" in m
 
 
 def list_available_models(api_key: str | None = None) -> list[dict[str, str]]:
@@ -377,17 +426,24 @@ def chat_with_gemini(
     image_mime: str = "image/png",
     game: str | None = None,
     league: str | None = None,
+    thinking_budget: int | None = 0,
+    on_token: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Send a chat turn to Gemini with automatic PoE Trade function-calling loop."""
+    """Send a chat turn to Gemini with fast thinkingBudget=0, keep-alive SSE streaming, and tool calling."""
     cfg = load_config()
     api_key = cfg.get("gemini_api_key", "").strip()
     model = cfg.get("model", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
     active_game = game or cfg.get("game", "poe2")
     active_league = league or cfg.get("league", "Standard")
 
+    # Trim context on stateless F8 tooltip captures so we don't send 14 stale chat turns
+    is_stateless_capture = bool(image_base64) and (
+        not user_text.strip() or user_text.strip().upper().startswith("AUTO PRICE CHECK")
+    )
+    history_window = history[-2:] if is_stateless_capture else history[-14:]
+
     contents: list[dict[str, Any]] = []
-    # Include recent text turns for context
-    for msg in history[-14:]:
+    for msg in history_window:
         role = "user" if msg.get("role") == "user" else "model"
         text = (msg.get("content") or "").strip()
         if text:
@@ -423,24 +479,51 @@ def chat_with_gemini(
         "parts": [{"text": _build_system_instruction(active_game, active_league)}]
     }
 
+    use_thinking_cfg = thinking_budget is not None and _supports_thinking_budget(model)
+
     # Up to 8 tool-calling hops (e.g. stat lookup -> trade search -> open Trade tab -> update Build Path)
     final_text = ""
     for _ in range(8):
+        gen_cfg: dict[str, Any] = {
+            "temperature": 0.4,
+            "maxOutputTokens": 2048,
+        }
+        if use_thinking_cfg:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": int(thinking_budget or 0)}
+
         payload = {
             "systemInstruction": system_instruction,
             "contents": contents,
             "tools": TOOL_DECLARATIONS,
-            "generationConfig": {
-                "temperature": 0.4,
-                "maxOutputTokens": 2048,
-            },
+            "generationConfig": gen_cfg,
         }
-        resp = _gemini_request(
-            f"models/{urllib.parse.quote(model, safe='')}:generateContent",
-            api_key,
-            method="POST",
-            payload=payload,
-        )
+
+        try:
+            if on_token is not None:
+                resp = _gemini_stream_generate(model, api_key, payload, on_token=on_token)
+            else:
+                resp = _gemini_request(
+                    f"models/{urllib.parse.quote(model, safe='')}:generateContent",
+                    api_key,
+                    method="POST",
+                    payload=payload,
+                )
+        except GeminiError as exc:
+            # Graceful fallback if a specific Gemini model rejects thinkingConfig
+            if use_thinking_cfg and "thinking" in str(exc).lower():
+                use_thinking_cfg = False
+                payload["generationConfig"].pop("thinkingConfig", None)
+                if on_token is not None:
+                    resp = _gemini_stream_generate(model, api_key, payload, on_token=on_token)
+                else:
+                    resp = _gemini_request(
+                        f"models/{urllib.parse.quote(model, safe='')}:generateContent",
+                        api_key,
+                        method="POST",
+                        payload=payload,
+                    )
+            else:
+                raise
 
         candidates = resp.get("candidates") or []
         if not candidates:
