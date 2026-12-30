@@ -39,6 +39,8 @@ if (!gotLock) {
 }
 
 let mainWin = null;
+let overlayWin = null;
+let overlayMode = "classic"; // "classic" | "modular"
 let views = {};
 let activeTab = "exile";
 let tradeLoaded = false;
@@ -366,6 +368,79 @@ function createWindow() {
   });
 }
 
+function createOverlayWindow() {
+  if (overlayWin && !overlayWin.isDestroyed()) {
+    return overlayWin;
+  }
+  const display = screen.getPrimaryDisplay();
+  const { x, y, width, height } = display.bounds;
+
+  overlayWin = new BrowserWindow({
+    title: "Exile AI Modular Overlay",
+    x,
+    y,
+    width,
+    height,
+    transparent: true,
+    frame: false,
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    backgroundColor: "#00000000",
+    webPreferences: {
+      preload: path.join(__dirname, "preload-overlay.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  overlayWin.setAlwaysOnTop(true, "screen-saver");
+  overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlayWin.setIgnoreMouseEvents(true, { forward: true });
+  overlayWin.webContents.setWindowOpenHandler(({ url }) => {
+    routeExternalUrl(url);
+    return { action: "deny" };
+  });
+  overlayWin.webContents.session.clearCache().finally(() => {
+    overlayWin.loadURL(`${BASE_URL}/overlay.html`).catch(() => {});
+  });
+  overlayWin.on("closed", () => {
+    overlayWin = null;
+  });
+  return overlayWin;
+}
+
+function setOverlayMode(mode) {
+  const next = mode === "modular" ? "modular" : "classic";
+  overlayMode = next;
+  if (next === "modular") {
+    const ov = createOverlayWindow();
+    ov.showInactive();
+    if (mainWin && !mainWin.isDestroyed()) mainWin.hide();
+  } else {
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
+    if (mainWin && !mainWin.isDestroyed()) {
+      mainWin.show();
+      mainWin.focus();
+    }
+  }
+}
+
+function toggleEditMode() {
+  if (overlayMode !== "modular") {
+    setOverlayMode("modular");
+  }
+  if (overlayWin && !overlayWin.isDestroyed()) {
+    overlayWin.setIgnoreMouseEvents(false);
+    overlayWin.show();
+    overlayWin.focus();
+    overlayWin.webContents.send("overlay:toggle-edit-mode");
+  }
+}
+
 // IPC handlers
 ipcMain.on("hud:switch-tab", (_ev, tab) => switchTab(tab));
 ipcMain.on("hud:reload", () => {
@@ -377,8 +452,21 @@ ipcMain.on("hud:back", () => {
   if (v && v.webContents.canGoBack()) v.webContents.goBack();
 });
 ipcMain.on("hud:open-trade", (_ev, game) => {
+  if (overlayMode === "modular") {
+    setOverlayMode("classic");
+  }
   openTradeUrl(game === "poe2" ? "https://www.pathofexile.com/trade2" : "https://www.pathofexile.com/trade");
 });
+ipcMain.on("overlay:mode", (_ev, mode) => setOverlayMode(mode));
+ipcMain.on("overlay:set-clickthrough", (_ev, ignore) => {
+  if (!overlayWin || overlayWin.isDestroyed()) return;
+  if (ignore) {
+    overlayWin.setIgnoreMouseEvents(true, { forward: true });
+  } else {
+    overlayWin.setIgnoreMouseEvents(false);
+  }
+});
+ipcMain.on("overlay:pricecheck", () => triggerTooltipCapture());
 ipcMain.on("hud:pop-chat", () => popAntigravityChat());
 ipcMain.on("hud:launch-pob", () => launchLocalPoB());
 ipcMain.on("hud:toggle-pin", () => togglePin());
@@ -426,6 +514,7 @@ function registerHotkeys(cfg = {}) {
   tryBind("pricecheck", pcKey, triggerTooltipCapture);
   tryBind("hud", hudKey, toggleVisibility);
   tryBind("chat", chatKey, popAntigravityChat);
+  tryBind("edit_mode", "F11", toggleEditMode);
 
   // Keep Super+X as an extra HUD toggle fallback if not already used
   if (![pcKey, hudKey, chatKey].map((k) => k.toLowerCase()).includes("super+x")) {

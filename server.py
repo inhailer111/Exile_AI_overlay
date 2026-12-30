@@ -58,6 +58,7 @@ from exile_ai.inbox import (
     get_unread_messages,
     is_listener_active,
 )
+from exile_ai.layouts import load_layouts, reset_preset, save_layouts
 from exile_ai.mirror import get_antigravity_mirror
 from exile_ai.pob_local import (
     decode_pob_code,
@@ -278,6 +279,10 @@ class ExileHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"build_path": load_build_path()})
             return
 
+        if path == "/api/layouts":
+            self._send_json(HTTPStatus.OK, {"layouts": load_layouts()})
+            return
+
         if path == "/api/pob/status":
             builds = list_local_builds()[:20]
             sel_path = (qs.get("path") or [builds[0]["path"] if builds else ""])[0]
@@ -461,6 +466,19 @@ class ExileHandler(BaseHTTPRequestHandler):
         if path == "/api/build-path":
             updated = save_build_path(body)
             self._send_json(HTTPStatus.OK, {"build_path": updated})
+            return
+
+        if path == "/api/layouts":
+            updated = save_layouts(body)
+            broadcast_sse("layouts_updated", {"active_preset": updated.get("active_preset")})
+            self._send_json(HTTPStatus.OK, {"layouts": updated})
+            return
+
+        if path == "/api/layouts/reset":
+            preset_id = body.get("preset_id") or None
+            updated = reset_preset(str(preset_id) if preset_id else None)
+            broadcast_sse("layouts_updated", {"active_preset": updated.get("active_preset")})
+            self._send_json(HTTPStatus.OK, {"layouts": updated})
             return
 
         if path == "/api/pob/open":

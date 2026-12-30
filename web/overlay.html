@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Exile AI — Modular Overlay</title>
+  <link rel="stylesheet" href="/overlay.css" />
+</head>
+<body>
+  <!-- Edit Mode 8px Snap Grid & Live Alignment Guides -->
+  <div id="editGridBg" class="edit-grid-bg"></div>
+  <div id="snapLineV" class="snap-guide vertical hidden"></div>
+  <div id="snapLineH" class="snap-guide horizontal hidden"></div>
+
+  <!-- WoW-Style Top Edit Mode Toolbar -->
+  <div id="editToolbar" class="edit-toolbar hidden">
+    <span class="edit-badge">EDIT MODE</span>
+    <label class="tb-select-wrap">
+      <span>Preset:</span>
+      <select id="presetSelect" title="Switch overlay layout preset"></select>
+    </label>
+    <button type="button" id="snapToggleBtn" class="tb-btn active">Snap: On (8px)</button>
+    <button type="button" id="exportImportBtn" class="tb-btn" title="Export or Import layout JSON">Share</button>
+    <button type="button" id="resetLayoutBtn" class="tb-btn">Reset</button>
+    <button type="button" id="saveLockBtn" class="tb-btn primary">Save &amp; Lock</button>
+  </div>
+
+  <!-- Widget 1: Build Path -->
+  <section class="exile-widget" data-widget-id="build_path" data-label="Build Path">
+    <div class="widget-drag-bar">
+      <span class="drag-grip">⋮⋮</span>
+      <span class="drag-title">Build Path</span>
+      <span class="drag-anchor"></span>
+      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+    </div>
+    <div class="widget-inner">
+      <div class="w-head">
+        <span class="w-title">✦ Build Path</span>
+        <span id="wBpStage" class="w-pill">Stage</span>
+      </div>
+      <div class="w-bp-progress">
+        <div class="w-bp-bar"><div id="wBpFill" class="w-bp-fill" style="width:0%"></div></div>
+        <span id="wBpPct" class="w-bp-pct">0%</span>
+      </div>
+      <div class="w-bp-next">
+        <span class="w-muted">Next Upgrade:</span>
+        <span id="wBpNextTitle" class="w-next-pill">Sync PoB or add steps in Path tab</span>
+      </div>
+    </div>
+    <div class="resize-handle se" data-dir="se"></div>
+    <div class="resize-handle sw" data-dir="sw"></div>
+    <div class="resize-handle ne" data-dir="ne"></div>
+    <div class="resize-handle nw" data-dir="nw"></div>
+  </section>
+
+  <!-- Widget 2: PoB Diff Mini-View -->
+  <section class="exile-widget" data-widget-id="pob_diff" data-label="PoB Diff Mini-View">
+    <div class="widget-drag-bar">
+      <span class="drag-grip">⋮⋮</span>
+      <span class="drag-title">PoB Diff Mini-View</span>
+      <span class="drag-anchor"></span>
+      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+    </div>
+    <div class="widget-inner">
+      <div class="w-head">
+        <span class="w-title">◈ PoB Diff Mini-View</span>
+        <span id="wPobStatPill" class="w-pill green">Ready</span>
+      </div>
+      <canvas id="wPobCanvas" class="w-pob-canvas" width="320" height="146"></canvas>
+      <div class="w-pob-legend">
+        <span><i class="dot gold"></i>Allocated</span>
+        <span><i class="dot green"></i>Added</span>
+        <span><i class="dot red"></i>Removed</span>
+      </div>
+      <div id="wPobPropBar" class="w-prop-bar hidden">
+        <span id="wPobPropLabel" class="w-prop-text">Pending AI Edit</span>
+        <div class="w-prop-btns">
+          <button type="button" id="wPobApplyBtn" class="mini-btn emerald">Apply</button>
+          <button type="button" id="wPobDiscardBtn" class="mini-btn">✕</button>
+        </div>
+      </div>
+    </div>
+    <div class="resize-handle se" data-dir="se"></div>
+    <div class="resize-handle sw" data-dir="sw"></div>
+    <div class="resize-handle ne" data-dir="ne"></div>
+    <div class="resize-handle nw" data-dir="nw"></div>
+  </section>
+
+  <!-- Widget 3: Trade Radar Spotlight -->
+  <section class="exile-widget" data-widget-id="trade_radar" data-label="Trade Radar Spotlight">
+    <div class="widget-drag-bar">
+      <span class="drag-grip">⋮⋮</span>
+      <span class="drag-title">Trade Radar</span>
+      <span class="drag-anchor"></span>
+      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+    </div>
+    <div class="widget-inner">
+      <div class="w-head">
+        <span class="w-title">⚡ Trade Radar Spotlight</span>
+        <button type="button" id="wRadarSyncBtn" class="mini-btn gold" title="Sync live Arbitrage prices">↻</button>
+      </div>
+      <div id="wRadarList" class="w-radar-list">
+        <div class="w-muted">Click ↻ to load top live plays…</div>
+      </div>
+    </div>
+    <div class="resize-handle se" data-dir="se"></div>
+    <div class="resize-handle sw" data-dir="sw"></div>
+    <div class="resize-handle ne" data-dir="ne"></div>
+    <div class="resize-handle nw" data-dir="nw"></div>
+  </section>
+
+  <!-- Widget 4: F8 Price Check -->
+  <section class="exile-widget" data-widget-id="price_check" data-label="F8 Price Check">
+    <div class="widget-drag-bar">
+      <span class="drag-grip">⋮⋮</span>
+      <span class="drag-title">F8 Price Check</span>
+      <span class="drag-anchor"></span>
+      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+    </div>
+    <div class="widget-inner">
+      <div class="w-head">
+        <span class="w-title"><span class="kbd">F8</span> Price Check</span>
+        <button type="button" id="wTriggerPcBtn" class="mini-btn emerald">Exile AI</button>
+      </div>
+      <div id="wPcBody" class="w-pc-body">
+        <div class="w-pc-header">
+          <div class="w-pc-name">Hover any item &amp; press F8</div>
+          <div class="w-pc-base">GFN Zero-Copy-Paste Price Check</div>
+        </div>
+        <div class="w-pc-mods">
+          <div>• Crops cursor tooltip → fast OCR / Vision</div>
+          <div>• Live poe.ninja + Instant Buyout median</div>
+        </div>
+        <div class="w-pc-prices">
+          <div><span class="w-muted">poe.ninja</span><strong id="wPcNinja">—</strong></div>
+          <div><span class="w-muted">Instant Buyout</span><strong id="wPcTrade">—</strong></div>
+        </div>
+        <div class="w-pc-foot">
+          <span id="wPcVerdict" class="verdict-pill">READY</span>
+          <a id="wPcLink" class="gold-link hidden" target="_blank" rel="noopener">Trade ↗</a>
+        </div>
+      </div>
+    </div>
+    <div class="resize-handle se" data-dir="se"></div>
+    <div class="resize-handle sw" data-dir="sw"></div>
+    <div class="resize-handle ne" data-dir="ne"></div>
+    <div class="resize-handle nw" data-dir="nw"></div>
+  </section>
+
+  <!-- Widget 5: Quick AI Chat -->
+  <section class="exile-widget" data-widget-id="ai_chat" data-label="AI Chat">
+    <div class="widget-drag-bar">
+      <span class="drag-grip">⋮⋮</span>
+      <span class="drag-title">AI Chat</span>
+      <span class="drag-anchor"></span>
+      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+    </div>
+    <div class="widget-inner w-chat-inner">
+      <div class="w-head">
+        <span class="w-title">◈ AI Chat</span>
+        <span id="wChatModel" class="w-pill">Assistant</span>
+      </div>
+      <div id="wChatMsgs" class="w-chat-msgs">
+        <div class="w-msg assistant">Ask about crafts, bosses, PoB upgrades, or trade searches.</div>
+      </div>
+      <form id="wChatForm" class="w-chat-form">
+        <input id="wChatInput" type="text" placeholder="Ask Exile AI…" autocomplete="off" />
+        <button type="submit" id="wChatSendBtn" class="mini-btn gold">➤</button>
+      </form>
+    </div>
+    <div class="resize-handle se" data-dir="se"></div>
+    <div class="resize-handle sw" data-dir="sw"></div>
+    <div class="resize-handle ne" data-dir="ne"></div>
+    <div class="resize-handle nw" data-dir="nw"></div>
+  </section>
+
+  <!-- Widget 6: Control Dock -->
+  <section class="exile-widget" data-widget-id="control_dock" data-label="Control Dock">
+    <div class="widget-drag-bar">
+      <span class="drag-grip">⋮⋮</span>
+      <span class="drag-title">Control Dock</span>
+      <span class="drag-anchor"></span>
+      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+    </div>
+    <div class="widget-inner w-dock-inner">
+      <button type="button" class="dock-btn" data-toggle-widget="ai_chat" title="Toggle AI Chat">💬<span>Chat</span></button>
+      <button type="button" class="dock-btn" data-toggle-widget="pob_diff" title="Toggle PoB Diff">◈<span>PoB</span></button>
+      <button type="button" class="dock-btn" id="dockTradeBtn" title="Open PoE Trade">⚖<span>Trade</span></button>
+      <button type="button" class="dock-btn" data-toggle-widget="trade_radar" title="Toggle Trade Radar">⚡<span>Radar</span></button>
+      <button type="button" class="dock-btn" id="dockClassicBtn" title="Switch to Classic Compact Window">◫<span>Classic</span></button>
+      <div class="dock-sep"></div>
+      <button type="button" class="dock-lock-btn" id="dockLockBtn" title="Toggle WoW Edit Mode (F11)">
+        <span id="dockLockIcon">🔒</span>
+        <span class="dock-lock-text"><strong id="dockLockLabel">Locked</strong><small>(Click-Through)</small></span>
+      </button>
+    </div>
+    <div class="resize-handle se" data-dir="se"></div>
+    <div class="resize-handle sw" data-dir="sw"></div>
+    <div class="resize-handle ne" data-dir="ne"></div>
+    <div class="resize-handle nw" data-dir="nw"></div>
+  </section>
+
+  <!-- Export/Import Modal -->
+  <div id="shareModal" class="share-modal hidden">
+    <div class="share-card">
+      <div class="w-head">
+        <span class="w-title">Export / Import Layout Preset JSON</span>
+        <button type="button" id="shareCloseBtn" class="mini-btn">✕</button>
+      </div>
+      <textarea id="shareTextarea" rows="8"></textarea>
+      <div class="share-actions">
+        <button type="button" id="shareCopyBtn" class="tb-btn">Copy JSON</button>
+        <button type="button" id="shareImportBtn" class="tb-btn primary">Import &amp; Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="overlayToast" class="overlay-toast hidden"></div>
+  <script src="/widgets.js"></script>
+</body>
+</html>
