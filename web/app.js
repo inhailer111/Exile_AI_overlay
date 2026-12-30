@@ -2,6 +2,7 @@
 (() => {
   const state = {
     config: null,
+    activeTab: "chat",
     buildPath: null,
     buildPathHash: "",
     pobSelectedPath: "",
@@ -38,7 +39,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function renderMarkdown(md) {
@@ -109,12 +111,20 @@
   }
 
   function switchTab(tabName) {
+    state.activeTab = tabName;
     document.querySelectorAll(".tab-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === tabName);
     });
     document.querySelectorAll(".tab-panel").forEach((p) => {
       p.classList.toggle("active", p.id === `tab-${tabName}`);
     });
+    if (tabName === "pob") {
+      loadPobOverview(false);
+    } else if (tabName === "path") {
+      loadBuildPath(false);
+    } else if (tabName === "chat" && state.chatMode === "mirror") {
+      refreshMirror(false);
+    }
   }
 
   async function copyToClipboard(text, label = "Copied to clipboard!") {
@@ -144,7 +154,7 @@
     pills.className = "trade-summary-pills";
 
     const totalSpan = document.createElement("span");
-    totalSpan.innerHTML = `<strong>${result.total}</strong> listed (${escapeHtml(result.league)})`;
+    totalSpan.innerHTML = `<strong>${escapeHtml(result.total)}</strong> listed (${escapeHtml(result.league)})`;
     pills.appendChild(totalSpan);
 
     if (result.summary) {
@@ -412,7 +422,10 @@
     if (isMirror) {
       state.mirrorHash = "";
       refreshMirror(true);
-      state.mirrorTimer = setInterval(() => refreshMirror(false), 1800);
+      state.mirrorTimer = setInterval(() => {
+        if (document.hidden || state.activeTab !== "chat") return;
+        refreshMirror(false);
+      }, 1800);
     } else if (state.currentSessionId) {
       loadMessages(state.currentSessionId);
     }
@@ -836,7 +849,7 @@
       const builds = data.builds || [];
       sel.innerHTML = "";
       if (!builds.length) {
-        sel.innerHTML = `<option value="">No saved .xml builds yet — import MrBoxie &amp; Save in PoB Redux</option>`;
+        sel.innerHTML = `<option value="">No saved .xml builds yet — import your character &amp; Save in PoB Redux</option>`;
       } else {
         for (const b of builds) {
           const opt = document.createElement("option");
@@ -860,7 +873,7 @@
         grid.innerHTML = `<div class="hint" style="grid-column:1/-1;">${
           ab?.error
             ? escapeHtml(ab.error)
-            : "Import MrBoxie in PoB Redux and press Ctrl+S to save — your Passive Tree, Gear, Linked Gems & AI diffs will appear here automatically."
+            : "Import your character in PoB Redux and press Ctrl+S to save — your Passive Tree, Gear, Linked Gems &amp; AI diffs will appear here automatically."
         }</div>`;
       } else {
         const s = ab.stats || {};
@@ -897,7 +910,7 @@
           ? `Tree v${geo.version} · ${ab.passive_count || 0} allocated${
               addN || rmN ? ` · +${addN} added / -${rmN} removed by AI` : ""
             } · Drag to pan, scroll to zoom`
-          : `Tree v${geo.version} ready · Save MrBoxie in PoB Redux to highlight your path`;
+          : `Tree v${geo.version} ready · Save your build in PoB Redux to highlight your path`;
         fitTreeCamera(Boolean(ab?.allocated_nodes?.length));
       }
 
@@ -963,7 +976,7 @@
     $("bpNameInput").value = bp.name || "";
     $("bpAscInput").value = bp.ascendancy || "";
     $("bpStageInput").value = bp.stage || "";
-    if ($("bpPobInput")) $("bpPobInput").value = bp.pob_build || "MrBoxie";
+    if ($("bpPobInput")) $("bpPobInput").value = bp.pob_build || "";
 
     const metaBits = [];
     if (bp.pob_build) metaBits.push(`<span class="bp-pill">PoB: ${escapeHtml(bp.pob_build)}</span>`);
@@ -1170,15 +1183,28 @@
     state.pendingImageBase64 = dataUrl;
     state.pendingImageMime = mime;
     const box = $("pendingAttachment");
-    box.innerHTML = `
-      <div style="display:flex;align-items:center;gap:8px;">
-        <img class="pending-thumb" src="${dataUrl}" alt="Tooltip preview" />
-        <span>Item screenshot attached (Vision ready)</span>
-      </div>
-      <button type="button" class="mini-btn ghost" id="removeAttachBtn">✕</button>
-    `;
+    box.innerHTML = "";
+    const left = document.createElement("div");
+    left.style.cssText = "display:flex;align-items:center;gap:8px;";
+    const img = document.createElement("img");
+    img.className = "pending-thumb";
+    img.alt = "Tooltip preview";
+    if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(String(dataUrl || ""))) {
+      img.src = dataUrl;
+    }
+    const label = document.createElement("span");
+    label.textContent = "Item screenshot attached (Vision ready)";
+    left.appendChild(img);
+    left.appendChild(label);
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.className = "mini-btn ghost";
+    rmBtn.id = "removeAttachBtn";
+    rmBtn.textContent = "✕";
+    rmBtn.addEventListener("click", clearPendingAttachment);
+    box.appendChild(left);
+    box.appendChild(rmBtn);
     box.classList.remove("hidden");
-    $("removeAttachBtn").addEventListener("click", clearPendingAttachment);
   }
 
   function clearPendingAttachment() {
@@ -1454,7 +1480,10 @@
             setPendingImage(dataUrl, payload.image_mime || "image/png");
             showToast("GFN tooltip screenshot captured — sending for price check!");
             if (state.chatMode === "mirror" || state.config?.has_gemini_api_key) {
-              await sendChatMessage("AUTO PRICE CHECK (GFN Tooltip Capture): Read this item tooltip screenshot, give me its live Covens price, and tell me if it's worth keeping/selling/crafting or an upgrade for MrBoxie.");
+              const activeLeague = $("leagueSelect")?.value || state.config?.league || "Standard";
+              const charName = (state.buildPath?.pob_build || "").trim();
+              const charPart = charName ? ` for ${charName}` : " for my active build";
+              await sendChatMessage(`AUTO PRICE CHECK (GFN Tooltip Capture): Read this item tooltip screenshot, give me its live ${activeLeague} price, and tell me if it's worth keeping/selling/crafting or an upgrade${charPart}.`);
             }
           }
         }
@@ -1537,7 +1566,7 @@
       bp.name = $("bpNameInput").value.trim() || "My Current Build";
       bp.ascendancy = $("bpAscInput").value.trim();
       bp.stage = $("bpStageInput").value.trim();
-      bp.pob_build = $("bpPobInput").value.trim() || "MrBoxie";
+      bp.pob_build = $("bpPobInput").value.trim();
       await saveBuildPathState(bp);
       $("bpMetaForm").classList.add("hidden");
       showToast("Build info saved!");
@@ -1972,7 +2001,7 @@
       updateRadarSyncBadge();
       if (mins > 0) {
         radarAutoSyncTimer = setInterval(() => {
-          if (radarMethod === "sales" || radarSyncInFlight) return;
+          if (document.hidden || radarMethod === "sales" || radarSyncInFlight) return;
           runRadarScan(true, true);
         }, mins * 60 * 1000);
       }
@@ -2002,7 +2031,7 @@
           : "No priced listings";
       container.innerHTML = `
         <div class="radar-turnover-box">
-          <div><strong>${escapeHtml(res.speed_label)}</strong> · ${res.total_listings || 0} Instant Buyouts</div>
+          <div><strong>${escapeHtml(res.speed_label)}</strong> · ${escapeHtml(res.total_listings || 0)} Instant Buyouts</div>
           <div class="muted">${escapeHtml(priceTxt)}${res.newest_age_min != null ? ` · newest ${Math.round(res.newest_age_min)}m ago` : ""}</div>
           ${res.trade_url ? `<div><a href="${escapeHtml(res.trade_url)}" target="_blank" rel="noopener" class="gold-link">Open Live Instant Buyouts ↗</a></div>` : ""}
         </div>
@@ -2174,7 +2203,7 @@
       if (radarSyncInFlight) return;
       radarSyncInFlight = true;
       const area = $("radarResultsArea");
-      const league = $("leagueSelect")?.value || state.config?.league || "Covens";
+      const league = $("leagueSelect")?.value || state.config?.league || "Standard";
       const effort = $("radarEffortSelect")?.value || "all";
       const sortBy = $("radarSortSelect")?.value || "score";
       const minC = $("radarMinC")?.value || "2";
@@ -2255,10 +2284,10 @@
 
     async function runMyListingsCheck() {
       const acct = ($("radarAccountInput")?.value || "").trim();
-      const league = $("leagueSelect")?.value || state.config?.league || "Covens";
+      const league = $("leagueSelect")?.value || state.config?.league || "Standard";
       const area = $("radarResultsArea");
       if (!acct) {
-        showToast("Enter your PoE account name first (e.g. Boxicorn#5753)");
+        showToast("Enter your PoE account name first (e.g. AccountName#1234)");
         return;
       }
       area.innerHTML = `<div class="card"><span class="thinking-dots">Checking public listings for ${escapeHtml(acct)}...</span></div>`;
@@ -2283,7 +2312,7 @@
         headCard.className = "card";
         headCard.innerHTML = `
           <div class="card-head">
-            <span>Active Public Listings (${res.total_active})</span>
+            <span>Active Public Listings (${escapeHtml(res.total_active)})</span>
             ${res.trade_url ? `<a href="${escapeHtml(res.trade_url)}" target="_blank" rel="noopener" class="gold-link">View on Trade ↗</a>` : ""}
           </div>
           ${
@@ -2353,7 +2382,7 @@
           method: "POST",
           body: {
             term,
-            league: $("leagueSelect")?.value || state.config?.league || "Covens",
+            league: $("leagueSelect")?.value || state.config?.league || "Standard",
             game: state.config?.game || "poe1",
           },
         });
@@ -2371,8 +2400,20 @@
       await loadSessions();
       await loadBuildPath(true);
       await loadPobOverview(true);
-      setInterval(() => loadBuildPath(false), 4000);
-      setInterval(() => loadPobOverview(false), 4000);
+      setInterval(() => {
+        if (document.hidden || state.activeTab !== "path") return;
+        loadBuildPath(false);
+      }, 4000);
+      setInterval(() => {
+        if (document.hidden || state.activeTab !== "pob") return;
+        loadPobOverview(false);
+      }, 4000);
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) return;
+        if (state.activeTab === "pob") loadPobOverview(false);
+        else if (state.activeTab === "path") loadBuildPath(false);
+        else if (state.activeTab === "chat" && state.chatMode === "mirror") refreshMirror(false);
+      });
       setChatMode(state.config?.has_gemini_api_key ? "gemini" : "mirror");
       const { notes } = await api("/api/notes");
       $("notesInput").value = notes || "";

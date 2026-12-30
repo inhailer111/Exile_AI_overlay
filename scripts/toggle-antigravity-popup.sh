@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Toggle THIS Antigravity window as a compact, always-on-top, translucent popup over GeForce Now.
 # Bind this script to a Zorin OS / GNOME keyboard shortcut (e.g. Super+X or Ctrl+Alt+X):
-#   bash "/home/kamryn/Exile AI/scripts/toggle-antigravity-popup.sh"
+#   bash "$HOME/Exile_AI_overlay/scripts/toggle-antigravity-popup.sh"
 set -euo pipefail
 
 export DISPLAY="${DISPLAY:-:0}"

@@ -4,6 +4,7 @@
 # - Uses MESA_SHADER_CACHE_DISABLE=0, vblank_mode=1, and nice +10 so GFN stays silky smooth
 set -euo pipefail
 
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export vblank_mode=1
 export MESA_SHADER_CACHE_DISABLE=0
 
@@ -25,7 +26,7 @@ GAME="${1:-poe1}"
 shift || true
 if command -v flatpak >/dev/null 2>&1 && flatpak info community.pathofbuilding.PathOfBuilding >/dev/null 2>&1; then
   echo "Note: Intel HD 5500 lacks Vulkan TEXTURE_BINDING_ARRAY required by Rusty PoB." >&2
-  echo "For native GPU speed, run: \"/home/kamryn/Exile AI/scripts/setup-local-pob.sh\" to install PoB Redux." >&2
+  echo "For native GPU speed, run: \"${ROOT_DIR}/scripts/setup-local-pob.sh\" to install PoB Redux." >&2
   if [[ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]]; then
     exec nice -n 10 flatpak run \
       --env=vblank_mode=1 \
@@ -36,5 +37,5 @@ if command -v flatpak >/dev/null 2>&1 && flatpak info community.pathofbuilding.P
 fi
 
 echo "PoB Redux is not installed yet. Run:"
-echo "  \"/home/kamryn/Exile AI/scripts/setup-local-pob.sh\""
+echo "  \"${ROOT_DIR}/scripts/setup-local-pob.sh\""
 exit 1

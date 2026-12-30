@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
+
+log = logging.getLogger("exile_ai.gemini")
 
 from .config import load_build_path, load_config, read_notes, save_build_path
 from .hud_bridge import dispatch_hud_command
@@ -56,14 +59,14 @@ def _gemini_request(
         body = ""
         try:
             body = exc.read().decode("utf-8", errors="replace")
-        except Exception:
-            pass
+        except OSError as read_exc:
+            log.debug("Failed reading Gemini error body: %s", read_exc)
         detail = body[:260]
         try:
             parsed = json.loads(body)
             if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
                 detail = parsed["error"].get("message", detail)
-        except Exception:
+        except json.JSONDecodeError:
             pass
         raise GeminiError(f"Gemini API error (HTTP {exc.code}): {detail}") from exc
     except urllib.error.URLError as exc:

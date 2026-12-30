@@ -68,11 +68,11 @@ A lightweight, ToS-safe in-game AI companion, **Path of Building (PoB Redux)** v
 - Official PoE 1 & PoE 2 Trade API search with fuzzy stat-ID matching, **Instant Buyout (`securable`)** defaults, and Awakened-style `Ctrl+C` clipboard item parsing (for native PoE).
 - Fast 30-minute cached **`poe.ninja`** economy client covering Currency, Fragments, Scarabs, Uniques, Skill Gems, Cluster Jewels, and Divination Cards.
 
-### Dynamic On-Demand Trade Radar (`Radar` Tab — Zero Static Recipes!)
-- Scans the live league market **only when you click `Scan Live Market`** (zero 24/7 background polling, zero hardcoded recipes):
-  - **🔥 Fastest:** Ranks items by real Faustus Currency Exchange trade volume (`volumePrimaryValue`) & 7-day momentum.
-  - **📈 Spikes:** Flags rising 7-day movers with real market depth (`25+` listings) across Exchange & Stash categories.
-  - **💎 Live Flips:** Dynamically computes live Skill Gem (`20/0 → 20/20`, `Vaal 21/20 EV`) margins & hot Cluster Jewel bases.
+### Dynamic Profit & ROI Trade Radar (`Radar` Tab — Zero Static Recipes!)
+- Discovers live profit plays starting at **2c** with an instant **`🔄 Sync Now`** button and configurable **auto-sync (`Off` / `5m` / `15m` / `30m` / `1h`) while the HUD is open** (stops automatically when you close the overlay):
+  - **🏆 Top-3 "Best Right Now" Spotlight & Filterable Playbook:** Filter by method (`All`, `Arbitrage`, `Craft`, `Gems`, `Farm/Fast`), effort (`Low` / `Med` / `High`), and working budget (`2–50c`, `50–250c`, `1–5 Div`, `All`), ranked by `Profit × ROI × Speed × Consistency`.
+  - **🔄 Spread-Adjusted Arbitrage (`🟢 Zero-RNG` & `🟡 Exact-Math`):** Exact Markov-chain KEEP-set math for Harvest Deafening & Corrupted Essences, Zero-RNG Splinter/Shard assemblies & Divination Card full-set turn-ins, Boss Fragment swaps, and two-sided liquid `3→1` flips — every card bakes in an 8% Faustus buy/sell spread buffer and displays a **`🛑 Buy ≤ Xc`** max safe ceiling (rarity-weighted Fossil/Delirium Orb traps are intentionally excluded).
+  - **🛠 Dynamic Craft & Flip Guide:** Live material costs + **Fast Sell / Market / High-Roll** suggested listing prices on every play.
   - **⚡ Live Turnover Probe:** Checks the cheapest 10 Instant Buyout listings for any item and measures median listing age (`🔥 Blazing <20m`, `⚡ Fast <2h`, `🟡 Moderate`, `🧊 Slow`) + outlier-safe median price.
   - **💰 My Sales:** On-demand public listing checker & sold-item detector for your PoE account.
 
@@ -101,11 +101,12 @@ git clone https://github.com/inhailer111/Exile_AI_overlay.git
 cd Exile_AI_overlay
 ```
 
-### 2. Install the Chromium HUD dependencies
+### 2. Install the Chromium HUD dependencies & verify setup
 ```bash
 cd electron-hud
 npm install
 cd ..
+python3 server.py --doctor
 ```
 
 ### 3. Launch the Overlay
@@ -170,9 +171,15 @@ Exile_AI_overlay/
 ├── start-server.sh            # Starts local server only (for Steam Shift+Tab browser)
 ├── electron-hud/              # Floating Chromium multi-tab HUD (Exile AI + PoE Trade)
 ├── web/                       # Overlay web UI (Chat, PoB Tree/Gear/Gems, Path, Trade, Setup)
-├── exile_ai/                  # Trade API, poe.ninja client, PoB XML/tree parsers, Gemini agent
+├── exile_ai/                  # Trade API, poe.ninja client, PoB XML/tree parsers, Gemini agent, doctor
 ├── scripts/                   # Capture, hotkeys, PoB Redux launcher, CLI helpers, inbox listener
+├── tests/                     # Offline unit tests (`python3 -m unittest discover -s tests`)
 └── docs/screenshots/          # Overlay preview screenshots
+```
+
+### Running Tests
+```bash
+python3 -m unittest discover -s tests -v
 ```
 
 *(Note: `config.json`, `notes.md`, `build_path.json`, and `data/` are auto-generated locally on first run and excluded from Git.)*

@@ -296,6 +296,7 @@ function createWindow() {
       preload: path.join(__dirname, "preload-chrome.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
@@ -310,6 +311,7 @@ function createWindow() {
       preload: path.join(__dirname, "preload-exile.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       backgroundThrottling: true,
     },
   });
@@ -334,6 +336,7 @@ function createWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       backgroundThrottling: true,
     },
   });

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bind this script to a Zorin OS / GNOME keyboard shortcut (e.g. Super+Z or Ctrl+Alt+Z):
-#   bash "/home/kamryn/Exile AI/scripts/toggle-overlay.sh"
+#   bash "$HOME/Exile_AI_overlay/scripts/toggle-overlay.sh"
 set -euo pipefail
 
 export DISPLAY="${DISPLAY:-:0}"

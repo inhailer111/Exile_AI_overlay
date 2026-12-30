@@ -18,7 +18,7 @@ DEFAULT_BUILD_PATH: dict[str, Any] = {
     "game": "poe1",
     "ascendancy": "",
     "stage": "Campaign / Early Maps",
-    "pob_build": "MrBoxie",
+    "pob_build": "",
     "steps": [
         {
             "id": "step-1",

@@ -15,6 +15,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
+import logging
 import math
 import statistics
 import time
@@ -24,6 +25,8 @@ from typing import Any
 
 from .config import DATA_DIR, ensure_dirs
 from .poe_trade import TradeError, build_trade_query, search_trade
+
+log = logging.getLogger("exile_ai.trade_radar")
 
 CACHE_TTL = 3 * 60  # 3 min cache (bypassed immediately on Sync Now / force_refresh)
 _RAW_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -196,7 +199,8 @@ def _fetch_raw_overview(
         )
     try:
         raw = _fetch_json(url)
-    except Exception:
+    except Exception as exc:
+        log.warning("poe.ninja radar fetch failed (%s/%s): %s", league, category, exc)
         return {}
     if raw and raw.get("lines"):
         _RAW_CACHE[key] = (now, raw)
@@ -447,7 +451,7 @@ def _solve_markov_keep_sets(
 
 def scan_profit_playbook(
     *,
-    league: str = "Covens",
+    league: str = "Standard",
     method: str = "all",
     effort: str = "all",
     min_budget: float = 2.0,
@@ -499,7 +503,8 @@ def scan_profit_playbook(
         for fut, key in futs.items():
             try:
                 raws[key] = fut.result()
-            except Exception:
+            except Exception as exc:
+                log.warning("Radar overview task %s failed: %s", key, exc)
                 raws[key] = {}
 
     # Compute actual freshness timestamp from underlying cache entries
@@ -1376,7 +1381,7 @@ def scan_profit_playbook(
 
 def scan_market(
     *,
-    league: str = "Covens",
+    league: str = "Standard",
     mode: str = "fastest",
     category: str = "all",
     min_chaos: float = 2.0,
@@ -1420,7 +1425,7 @@ def probe_live_turnover(
     *,
     term: str,
     game: str = "poe1",
-    league: str = "Covens",
+    league: str = "Standard",
     status: str = "securable",
     gem_level: int | None = None,
     gem_quality: int | None = None,
@@ -1503,7 +1508,7 @@ def build_craft_guide(
     variant: str = "",
     details: str = "",
     chaos: float | None = None,
-    league: str = "Covens",
+    league: str = "Standard",
 ) -> dict[str, Any]:
     """Generate a dynamic, live-priced Basic Craft / Flip Guide + Suggested List Prices for any PoE item."""
     currency_raw = _fetch_raw_overview(league, "Currency", True, False)
@@ -1650,13 +1655,13 @@ def check_my_listings(
     *,
     account: str,
     game: str = "poe1",
-    league: str = "Covens",
+    league: str = "Standard",
     status: str = "any",
 ) -> dict[str, Any]:
     """On-demand public seller listing checker & automatic sold-item detector."""
     acct = account.strip()
     if not acct:
-        raise ValueError("PoE account name is required (e.g. Boxicorn#5753)")
+        raise ValueError("PoE account name is required (e.g. AccountName#1234)")
 
     payload = {
         "query": {
@@ -1675,8 +1680,8 @@ def check_my_listings(
             snap = json.loads(LISTINGS_SNAPSHOT_FILE.read_text(encoding="utf-8"))
             if snap.get("account", "").lower() == acct.lower() and snap.get("league") == league:
                 prev_map = snap.get("items", {})
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            log.debug("Could not load previous listings snapshot: %s", exc)
 
     cur_map: dict[str, dict[str, Any]] = {}
     items_out: list[dict[str, Any]] = []
@@ -1709,8 +1714,8 @@ def check_my_listings(
             ),
             encoding="utf-8",
         )
-    except OSError:
-        pass
+    except OSError as exc:
+        log.debug("Could not write listings snapshot: %s", exc)
 
     return {
         "ok": True,

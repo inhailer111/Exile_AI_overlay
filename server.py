@@ -151,8 +151,9 @@ class ExileHandler(BaseHTTPRequestHandler):
         if rel_path in ("", "/"):
             rel_path = "/index.html"
         rel_clean = urllib.parse.unquote(rel_path).lstrip("/")
-        candidate = (WEB_DIR / rel_clean).resolve()
-        if not str(candidate).startswith(str(WEB_DIR)) or not candidate.is_file():
+        web_root = WEB_DIR.resolve()
+        candidate = (web_root / rel_clean).resolve()
+        if not candidate.is_relative_to(web_root) or not candidate.is_file():
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
 
@@ -296,13 +297,13 @@ class ExileHandler(BaseHTTPRequestHandler):
 
         if path == "/api/ninja/price":
             q = (qs.get("q") or [""])[0].strip()
-            league = (qs.get("league") or [load_config().get("league", "Covens")])[0]
+            league = (qs.get("league") or [load_config().get("league", "Standard")])[0]
             self._send_json(HTTPStatus.OK, lookup_ninja_price(q, league=league))
             return
 
         if path == "/api/radar/scan":
             cfg = load_config()
-            league = (qs.get("league") or [cfg.get("league", "Covens")])[0]
+            league = (qs.get("league") or [cfg.get("league", "Standard")])[0]
             method = (qs.get("method") or ["all"])[0]
             effort = (qs.get("effort") or ["all"])[0]
             sort_by = (qs.get("sort") or ["score"])[0]
@@ -676,7 +677,7 @@ class ExileHandler(BaseHTTPRequestHandler):
             cfg = load_config()
             term = str(body.get("term") or "").strip()
             game = str(body.get("game") or cfg.get("game", "poe1"))
-            league = str(body.get("league") or cfg.get("league", "Covens"))
+            league = str(body.get("league") or cfg.get("league", "Standard"))
             status = str(body.get("status") or "securable")
             gem_level = body.get("gem_level")
             gem_quality = body.get("gem_quality")
@@ -710,7 +711,7 @@ class ExileHandler(BaseHTTPRequestHandler):
                     variant=str(body.get("variant") or ""),
                     details=str(body.get("details") or ""),
                     chaos=float(body["chaos"]) if body.get("chaos") is not None else None,
-                    league=str(body.get("league") or cfg.get("league", "Covens")),
+                    league=str(body.get("league") or cfg.get("league", "Standard")),
                 )
                 self._send_json(HTTPStatus.OK, res)
             except Exception as exc:
@@ -721,7 +722,7 @@ class ExileHandler(BaseHTTPRequestHandler):
             cfg = load_config()
             acct = str(body.get("account") or cfg.get("poe_account") or "").strip()
             game = str(body.get("game") or cfg.get("game", "poe1"))
-            league = str(body.get("league") or cfg.get("league", "Covens"))
+            league = str(body.get("league") or cfg.get("league", "Standard"))
             status = str(body.get("status") or "any")
             if acct and acct != cfg.get("poe_account"):
                 save_config({"poe_account": acct})
@@ -755,14 +756,17 @@ class ExileHandler(BaseHTTPRequestHandler):
                 event_payload["image_mime"] = img_mime
                 # Auto-queue straight to this Antigravity chat when listener is active (even if HUD was hidden!)
                 if auto_pc and img_b64 and is_listener_active():
+                    active_league = cfg.get("league", "Standard")
+                    bp_name = (load_build_path().get("pob_build") or "").strip()
+                    char_clause = f" for {bp_name}" if bp_name else " for my active build"
                     entry = enqueue_overlay_message(
-                        "AUTO PRICE CHECK (GFN Tooltip Capture): Read this item tooltip screenshot, "
-                        "give me its live Covens price (poe.ninja / Instant Buyout), say whether to "
-                        "keep, sell, craft, or vendor it, and note if it's an upgrade for MrBoxie.",
+                        f"AUTO PRICE CHECK (GFN Tooltip Capture): Read this item tooltip screenshot, "
+                        f"give me its live {active_league} price (poe.ninja / Instant Buyout), say whether to "
+                        f"keep, sell, craft, or vendor it, and note if it's an upgrade{char_clause}.",
                         image_base64=img_b64,
                         image_mime=img_mime,
                         game=cfg.get("game", "poe1"),
-                        league=cfg.get("league", "Covens"),
+                        league=active_league,
                     )
                     event_payload["already_queued"] = True
                     event_payload["queued_entry"] = entry
@@ -798,7 +802,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Exile AI Overlay Server")
     parser.add_argument("--host", default=None, help="Bind host (default from config: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=None, help="Bind port (default from config: 8765)")
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="Run environment & dependency health check and exit",
+    )
     args = parser.parse_args()
+
+    if args.doctor:
+        from exile_ai.doctor import run_doctor
+
+        raise SystemExit(run_doctor())
 
     init_db()
     cfg = load_config()

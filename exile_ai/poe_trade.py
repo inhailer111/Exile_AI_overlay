@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import statistics
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import DATA_DIR, ensure_dirs, load_config
+
+log = logging.getLogger("exile_ai.poe_trade")
 
 USER_AGENT = "OAuth ExileAI-Overlay/1.0 (local-desktop-companion)"
 
@@ -66,8 +69,8 @@ def _http_json(
         body = ""
         try:
             body = exc.read().decode("utf-8", errors="replace")
-        except Exception:
-            pass
+        except OSError as read_exc:
+            log.debug("Failed reading PoE Trade error body: %s", read_exc)
         if exc.code == 429:
             retry_after = exc.headers.get("Retry-After", "a few")
             raise TradeError(
@@ -110,15 +113,15 @@ def _load_cached(key: str, ttl: int, fetcher) -> Any:
                 data = json.loads(disk_path.read_text(encoding="utf-8"))
                 _MEM_CACHE[key] = (mtime, data)
                 return data
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            log.debug("Ignoring corrupt PoE Trade cache %s: %s", disk_path.name, exc)
 
     data = fetcher()
     _MEM_CACHE[key] = (now, data)
     try:
         disk_path.write_text(json.dumps(data), encoding="utf-8")
-    except OSError:
-        pass
+    except OSError as exc:
+        log.debug("Could not write PoE Trade cache %s: %s", disk_path.name, exc)
     return data
 
 

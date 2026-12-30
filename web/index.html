@@ -111,7 +111,7 @@
 
       <div class="quick-chips" id="quickChips">
         <button type="button" class="chip" data-prompt="Check my latest PoB Redux build and tell me if my Build Path aligns">Check Local PoB</button>
-        <button type="button" class="chip" data-prompt="Search Covens Instant Buyout trade for my next upgrade">Quick Trade</button>
+        <button type="button" class="chip" data-prompt="Search Instant Buyout trade in my active league for my next upgrade">Quick Trade</button>
         <button type="button" class="chip" data-prompt="Update my PoB Redux build and show me what changed">Edit PoB Build</button>
       </div>
 
@@ -151,7 +151,7 @@
           </div>
           <div class="field">
             <select id="pobBuildSelect" title="Saved PoB Redux builds">
-              <option value="">No saved .xml builds yet — import MrBoxie &amp; Save in PoB Redux</option>
+              <option value="">No saved .xml builds yet — import your character &amp; Save in PoB Redux</option>
             </select>
           </div>
           <div id="pobStatsGrid" class="pob-stats-grid"></div>
@@ -258,11 +258,11 @@
             <div class="field-row-2">
               <div class="field">
                 <label for="bpStageInput">Current Stage</label>
-                <input id="bpStageInput" type="text" placeholder="e.g. Stage 1 Midgame (Covens)" />
+                <input id="bpStageInput" type="text" placeholder="e.g. Stage 1 Midgame (League)" />
               </div>
               <div class="field">
                 <label for="bpPobInput">PoB Redux Build Name</label>
-                <input id="bpPobInput" type="text" placeholder="e.g. MrBoxie" />
+                <input id="bpPobInput" type="text" placeholder="e.g. MyCharacter" />
               </div>
             </div>
             <button type="submit" class="primary-btn full">Save Build Info</button>
@@ -486,7 +486,7 @@
           <!-- My Sales / Listings Controls -->
           <div id="radarSalesControls" class="form-grid hidden">
             <div class="field">
-              <label for="radarAccountInput">PoE Account Name (e.g. Boxicorn#5753)</label>
+              <label for="radarAccountInput">PoE Account Name (e.g. AccountName#1234)</label>
               <div class="inline-field">
                 <input id="radarAccountInput" type="text" placeholder="Account#1234" />
                 <button type="button" id="radarCheckSalesBtn" class="primary-btn">Check Listings</button>
@@ -617,7 +617,7 @@
           <ul class="guide-list">
             <li><strong>Steam Overlay:</strong> Press <code>Shift+Tab</code> in-game → open Steam's Web Browser → go to <code>http://127.0.0.1:8765</code> → click the <strong>Pin</strong> icon and adjust Steam's opacity slider.</li>
             <li><strong>GeForce Now (Zorin OS):</strong> Run <code>./launch-gfn-overlay.sh</code> for a floating always-on-top HUD. Bind <code>scripts/toggle-overlay.sh</code> to a Zorin shortcut (e.g. <code>Alt+X</code>) to show/hide anytime.</li>
-            <li><strong>GFN Instant Tooltip Capture:</strong> Hover an item in GeForce Now and press your Price Check hotkey (default <code>F8</code>, customizable above) to snap the tooltip and run a live Covens price check!</li>
+            <li><strong>GFN Instant Tooltip Capture:</strong> Hover an item in GeForce Now and press your Price Check hotkey (default <code>F8</code>, customizable above) to snap the tooltip and run a live league price check!</li>
           </ul>
         </div>
       </div>

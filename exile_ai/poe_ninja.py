@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import logging
 import time
 import urllib.parse
 import urllib.request
 from typing import Any
 
 from .config import DATA_DIR, ensure_dirs
+
+log = logging.getLogger("exile_ai.poe_ninja")
 
 CACHE_TTL = 30 * 60  # 30 minutes
 _MEM_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
@@ -69,8 +72,8 @@ def _load_category(league: str, category: str, is_exchange: bool) -> list[dict[s
             if isinstance(data, list) and data:
                 _MEM_CACHE[key] = (disk.stat().st_mtime, data)
                 return data
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            log.debug("Ignoring stale/corrupt poe.ninja cache %s: %s", disk.name, exc)
 
     enc_league = urllib.parse.quote(league, safe="")
     if is_exchange:
@@ -86,7 +89,8 @@ def _load_category(league: str, category: str, is_exchange: bool) -> list[dict[s
 
     try:
         raw = _fetch_json(url)
-    except Exception:
+    except Exception as exc:
+        log.warning("poe.ninja fetch failed (%s/%s): %s", league, category, exc)
         return []
 
     rows: list[dict[str, Any]] = []
@@ -150,14 +154,14 @@ def _load_category(league: str, category: str, is_exchange: bool) -> list[dict[s
         _MEM_CACHE[key] = (now, rows)
         try:
             disk.write_text(json.dumps(rows), encoding="utf-8")
-        except OSError:
-            pass
+        except OSError as exc:
+            log.debug("Could not write poe.ninja disk cache %s: %s", disk.name, exc)
     return rows
 
 
 def lookup_ninja_price(
     query: str,
-    league: str = "Covens",
+    league: str = "Standard",
     categories: tuple[str, ...] | None = None,
     limit: int = 8,
 ) -> dict[str, Any]:
