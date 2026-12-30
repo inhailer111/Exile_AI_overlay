@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld("hudChrome", {
   reload: () => ipcRenderer.send("hud:reload"),
   goBack: () => ipcRenderer.send("hud:back"),
   openTrade: (game) => ipcRenderer.send("hud:open-trade", game),
+  toggleModular: () => ipcRenderer.send("overlay:mode", "modular"),
   popChat: () => ipcRenderer.send("hud:pop-chat"),
   launchPoB: () => ipcRenderer.send("hud:launch-pob"),
   togglePin: () => ipcRenderer.send("hud:toggle-pin"),
