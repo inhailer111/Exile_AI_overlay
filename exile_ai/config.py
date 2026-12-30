@@ -31,7 +31,7 @@ DEFAULT_BUILD_PATH: dict[str, Any] = {
     ],
 }
 
-DEFAULT_EDITION = "public"
+DEFAULT_EDITION = "dev"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "edition": DEFAULT_EDITION,
