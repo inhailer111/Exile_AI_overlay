@@ -98,7 +98,7 @@
       </div>
 
       <div id="apiKeyBanner" class="notice-banner hidden">
-        <span>Standalone AI needs a free <strong>Gemini API key</strong> in Setup — or stay on <strong>This Chat (Live)</strong> for zero API keys.</span>
+        <span>Configure a free <strong>Gemini key</strong>, <strong>OpenRouter</strong>, or local <strong>Ollama</strong> in Setup to enable AI chat.</span>
         <button type="button" id="goSetupBtn" class="mini-btn gold">Open Setup</button>
       </div>
 
@@ -155,6 +155,19 @@
             </select>
           </div>
           <div id="pobStatsGrid" class="pob-stats-grid"></div>
+        </div>
+
+        <!-- Staged AI PoB Proposal Preview Banner (Suggest -> Preview -> Apply) -->
+        <div id="pobProposalCard" class="card hidden" style="border-color:rgba(104,196,141,0.55);background:rgba(16,28,22,0.92);">
+          <div class="card-head">
+            <span id="pobProposalTitle" style="color:#68c48d;">✨ Pending AI PoB Proposal</span>
+            <span class="muted">Preview on Tree before applying</span>
+          </div>
+          <div id="pobProposalDiffs" class="form-grid" style="gap:4px;"></div>
+          <div class="row-actions" style="margin-top:4px;">
+            <button type="button" id="pobApplyProposalBtn" class="primary-btn">✓ Apply to PoB (Backup First)</button>
+            <button type="button" id="pobDiscardProposalBtn" class="secondary-btn">✕ Discard</button>
+          </div>
         </div>
 
         <!-- PoB Sub-view Switcher -->
@@ -559,25 +572,46 @@
 
         <form id="settingsForm" class="card form-grid">
           <div class="card-head">
-            <span>AI &amp; Trade Credentials</span>
+            <span>AI Provider &amp; Credentials</span>
             <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="gold-link">Get Free Gemini Key ↗</a>
           </div>
 
           <div class="field">
+            <label for="providerPresetSelect">AI Provider</label>
+            <select id="providerPresetSelect">
+              <option value="gemini">Google Gemini (Free AI Studio key — Default)</option>
+              <option value="openrouter">OpenRouter (Gemini / Claude / DeepSeek / GPT)</option>
+              <option value="ollama">Ollama (Local — zero API key)</option>
+              <option value="lmstudio">LM Studio (Local — zero API key)</option>
+              <option value="openai">OpenAI / Custom OpenAI-Compatible API</option>
+            </select>
+          </div>
+
+          <div class="field" id="geminiKeyField">
             <label for="apiKeyInput">Gemini API Key <span id="apiKeyStatus" class="muted"></span></label>
             <input id="apiKeyInput" type="password" placeholder="AIza... (leave blank to keep saved key)" autocomplete="off" />
           </div>
 
-          <div class="field">
-            <label for="engineSelect">Overlay AI Agent Engine</label>
+          <div class="field hidden" id="openaiBaseUrlField">
+            <label for="openaiBaseUrlInput">OpenAI-Compatible Base URL</label>
+            <input id="openaiBaseUrlInput" type="text" placeholder="e.g. https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1" autocomplete="off" />
+          </div>
+
+          <div class="field hidden" id="openaiKeyField">
+            <label for="openaiKeyInput">Provider API Key <span id="openaiKeyStatus" class="muted"></span></label>
+            <input id="openaiKeyInput" type="password" placeholder="sk-... (optional for local Ollama / LM Studio)" autocomplete="off" />
+          </div>
+
+          <div class="field hidden" id="devEngineField">
+            <label for="engineSelect">Developer Agent Harness</label>
             <select id="engineSelect">
-              <option value="gemini_rest">Built-in Agent (PoB Redux + Trade + Vision, zero install)</option>
-              <option value="antigravity_sdk">Embedded Antigravity SDK Agent (requires pip install google-antigravity)</option>
+              <option value="gemini_rest">Standard Multi-Provider Agent (PoB XML + Trade + Vision)</option>
+              <option value="antigravity_sdk">Embedded Antigravity SDK Agent (Dev Edition)</option>
             </select>
           </div>
 
           <div class="field">
-            <label for="modelSelect">Gemini Model</label>
+            <label for="modelSelect">Model</label>
             <div class="inline-field">
               <select id="modelSelect">
                 <option value="gemini-2.5-flash">gemini-2.5-flash</option>
@@ -585,6 +619,7 @@
               </select>
               <button type="button" id="refreshModelsBtn" class="mini-btn">Load Models</button>
             </div>
+            <input id="customModelInput" type="text" placeholder="Or type any model ID (e.g. qwen2.5:7b, anthropic/claude-sonnet-4)" autocomplete="off" style="margin-top:4px;" />
           </div>
 
           <div class="field">

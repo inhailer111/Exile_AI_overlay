@@ -31,8 +31,14 @@ DEFAULT_BUILD_PATH: dict[str, Any] = {
     ],
 }
 
+DEFAULT_EDITION = "public"
+
 DEFAULT_CONFIG: dict[str, Any] = {
+    "edition": DEFAULT_EDITION,
+    "ai_provider": "gemini",
     "gemini_api_key": "",
+    "openai_base_url": "",
+    "openai_api_key": "",
     "agent_engine": "gemini_rest",
     "model": "gemini-2.5-flash",
     "game": "poe1",
@@ -47,6 +53,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "hotkey_chat": "F10",
     "poe_account": "",
 }
+
+
+def is_dev_edition(cfg: dict[str, Any] | None = None) -> bool:
+    """Return True when Developer Edition features (Antigravity / VS Code harness / MCP) are enabled."""
+    env_ed = os.environ.get("EXILE_AI_EDITION", "").strip().lower()
+    if env_ed in ("dev", "developer"):
+        return True
+    if env_ed == "public":
+        return False
+    active = cfg if cfg is not None else load_config()
+    return str(active.get("edition", DEFAULT_EDITION)).strip().lower() in ("dev", "developer")
 
 
 def ensure_dirs() -> None:
@@ -78,6 +95,11 @@ def load_config() -> dict[str, Any]:
     # Environment variable fallback (never overwrites explicit saved key unless empty)
     if not cfg.get("gemini_api_key"):
         cfg["gemini_api_key"] = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not cfg.get("openai_api_key"):
+        cfg["openai_api_key"] = (
+            os.environ.get("OPENAI_API_KEY", "").strip()
+            or os.environ.get("OPENROUTER_API_KEY", "").strip()
+        )
     if not cfg.get("poesessid"):
         cfg["poesessid"] = os.environ.get("POESESSID", "").strip()
     return cfg
@@ -105,6 +127,12 @@ def save_config(updates: dict[str, Any]) -> dict[str, Any]:
         elif key == "game":
             if value in ("poe1", "poe2"):
                 cfg[key] = value
+        elif key == "edition":
+            if value in ("public", "dev"):
+                cfg[key] = value
+        elif key == "ai_provider":
+            if value in ("gemini", "openai_compat"):
+                cfg[key] = value
         elif key == "agent_engine":
             if value in ("gemini_rest", "antigravity_sdk"):
                 cfg[key] = value
@@ -122,9 +150,27 @@ def save_config(updates: dict[str, Any]) -> dict[str, Any]:
 def get_public_config() -> dict[str, Any]:
     cfg = load_config()
     api_key = cfg.get("gemini_api_key", "")
+    openai_key = cfg.get("openai_api_key", "")
     poesessid = cfg.get("poesessid", "")
+    provider = cfg.get("ai_provider", DEFAULT_CONFIG["ai_provider"])
+    base_url = cfg.get("openai_base_url", "")
+    is_local_ai = provider == "openai_compat" and (
+        "127.0.0.1" in base_url.lower() or "localhost" in base_url.lower()
+    )
+    has_active_ai_creds = (
+        bool(api_key) if provider == "gemini" else (bool(openai_key) or is_local_ai)
+    )
     return {
+        "edition": "dev" if is_dev_edition(cfg) else "public",
+        "is_dev_edition": is_dev_edition(cfg),
+        "ai_provider": provider,
+        "openai_base_url": base_url,
+        "has_openai_api_key": bool(openai_key),
+        "openai_api_key_preview": (
+            f"{openai_key[:6]}...{openai_key[-4:]}" if len(openai_key) > 12 else ("set" if openai_key else "")
+        ),
         "has_gemini_api_key": bool(api_key),
+        "has_ai_ready": has_active_ai_creds,
         "gemini_api_key_preview": (
             f"{api_key[:6]}...{api_key[-4:]}" if len(api_key) > 12 else ("set" if api_key else "")
         ),

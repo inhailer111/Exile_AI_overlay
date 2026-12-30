@@ -292,6 +292,22 @@
     }
   }
 
+  function syncProviderFormVisibility(presetKey) {
+    const isGemini = presetKey === "gemini";
+    $("geminiKeyField")?.classList.toggle("hidden", !isGemini);
+    $("openaiBaseUrlField")?.classList.toggle("hidden", isGemini);
+    $("openaiKeyField")?.classList.toggle("hidden", isGemini);
+  }
+
+  function applyEditionUi(isDev) {
+    // Public Edition hides VS Code / Antigravity-only controls cleanly
+    document.querySelector(".chat-mode-bar")?.classList.toggle("hidden", !isDev);
+    $("devEngineField")?.classList.toggle("hidden", !isDev);
+    if (!isDev && state.chatMode === "mirror") {
+      setChatMode("gemini");
+    }
+  }
+
   async function loadConfig() {
     const { config } = await api("/api/config");
     state.config = config;
@@ -300,13 +316,33 @@
       b.classList.toggle("active", b.dataset.game === config.game);
     });
 
+    applyEditionUi(Boolean(config.is_dev_edition));
+
     $("apiKeyBanner").classList.toggle(
       "hidden",
-      state.chatMode === "mirror" || config.has_gemini_api_key
+      (Boolean(config.is_dev_edition) && state.chatMode === "mirror") || Boolean(config.has_ai_ready)
     );
     $("apiKeyStatus").textContent = config.has_gemini_api_key
       ? `(saved: ${config.gemini_api_key_preview})`
       : "(not set)";
+    if ($("openaiKeyStatus")) {
+      $("openaiKeyStatus").textContent = config.has_openai_api_key
+        ? `(saved: ${config.openai_api_key_preview})`
+        : "(not set / optional for local)";
+    }
+
+    // Detect active provider preset
+    let preset = "gemini";
+    if (config.ai_provider === "openai_compat") {
+      const bu = (config.openai_base_url || "").toLowerCase();
+      if (bu.includes("openrouter.ai")) preset = "openrouter";
+      else if (bu.includes("11434")) preset = "ollama";
+      else if (bu.includes("1234")) preset = "lmstudio";
+      else preset = "openai";
+    }
+    if ($("providerPresetSelect")) $("providerPresetSelect").value = preset;
+    if ($("openaiBaseUrlInput")) $("openaiBaseUrlInput").value = config.openai_base_url || "";
+    syncProviderFormVisibility(preset);
 
     if ($("engineSelect") && config.agent_engine) {
       $("engineSelect").value = config.agent_engine;
@@ -320,6 +356,7 @@
       modelSel.prepend(opt);
     }
     modelSel.value = config.model;
+    if ($("customModelInput")) $("customModelInput").value = "";
 
     applyOpacity(config.opacity);
     $("app").classList.toggle("compact", Boolean(config.compact_mode));
@@ -415,7 +452,7 @@
     $("agBridgeStatus").classList.toggle("hidden", !isMirror);
     $("apiKeyBanner").classList.toggle(
       "hidden",
-      isMirror || Boolean(state.config?.has_gemini_api_key)
+      (Boolean(state.config?.is_dev_edition) && isMirror) || Boolean(state.config?.has_ai_ready)
     );
     $("chatInput").placeholder = isMirror
       ? "Message THIS Antigravity chat directly (PoB Redux, Trade, Build Path, or F7 / Ctrl+V screenshot)..."
@@ -844,9 +881,29 @@
         b: (data.builds || []).map((x) => `${x.path}:${x.mtime}`),
         c: (data.changelog || []).slice(0, 5).map((x) => x.id),
         a: data.active_build?.path || "",
+        p: data.pending_proposal?.id || "",
       });
       if (!force && hash === state.pobHash) return;
       state.pobHash = hash;
+
+      // Render staged AI PoB proposal banner (Suggest -> Preview -> Apply)
+      const propCard = $("pobProposalCard");
+      const prop = data.pending_proposal;
+      if (propCard) {
+        if (prop && prop.id) {
+          $("pobProposalTitle").textContent = `✨ Pending AI PoB Edit: ${prop.summary_label || prop.build_name}`;
+          $("pobProposalDiffs").innerHTML = (prop.diff_preview || [])
+            .map(
+              (d) =>
+                `<div class="pob-chg-row"><span class="pob-chg-area">${escapeHtml(d.area)}:</span><span>${escapeHtml(d.detail)}</span></div>`
+            )
+            .join("") || `<div class="muted">Staged edits ready to apply.</div>`;
+          propCard.dataset.proposalId = prop.id;
+          propCard.classList.remove("hidden");
+        } else {
+          propCard.classList.add("hidden");
+        }
+      }
 
       const sel = $("pobBuildSelect");
       const builds = data.builds || [];
@@ -1468,6 +1525,9 @@
     es.onerror = () => {
       $("statusDot").classList.add("offline");
     };
+    es.addEventListener("pob_proposal", () => {
+      loadPobOverview(true);
+    });
     es.addEventListener("chat_stream", (ev) => {
       try {
         const payload = JSON.parse(ev.data);
@@ -1570,6 +1630,25 @@
     $("pobBuildSelect").addEventListener("change", (e) => {
       state.pobSelectedPath = e.target.value;
       loadPobOverview(true);
+    });
+    $("pobApplyProposalBtn")?.addEventListener("click", async () => {
+      const pid = $("pobProposalCard")?.dataset?.proposalId || null;
+      try {
+        await api("/api/pob/proposal/apply", { method: "POST", body: { proposal_id: pid } });
+        showToast("Applied edits to PoB Redux (timestamped backup saved)!");
+        await loadPobOverview(true);
+      } catch (err) {
+        showToast(err.message, 3500);
+      }
+    });
+    $("pobDiscardProposalBtn")?.addEventListener("click", async () => {
+      try {
+        await api("/api/pob/proposal/discard", { method: "POST", body: {} });
+        showToast("Discarded staged PoB proposal.");
+        await loadPobOverview(true);
+      } catch (err) {
+        showToast(err.message, 3500);
+      }
     });
     $("pobRefreshBtn").addEventListener("click", () => {
       loadPobOverview(true);
@@ -1945,11 +2024,31 @@
       applyOpacity(Number(e.target.value) / 100);
     });
 
+    $("providerPresetSelect")?.addEventListener("change", (e) => {
+      const key = e.target.value;
+      syncProviderFormVisibility(key);
+      const presets = state.config?.provider_presets || {};
+      const p = presets[key];
+      if (p) {
+        if ($("openaiBaseUrlInput") && p.base_url !== undefined) {
+          $("openaiBaseUrlInput").value = p.base_url;
+        }
+        if ($("customModelInput") && p.default_model) {
+          $("customModelInput").value = p.default_model;
+        }
+      }
+    });
+
     $("refreshModelsBtn").addEventListener("click", async () => {
       const btn = $("refreshModelsBtn");
       btn.textContent = "Loading...";
       try {
-        const { models } = await api("/api/models");
+        const preset = $("providerPresetSelect")?.value || "gemini";
+        const prov = preset === "gemini" ? "gemini" : "openai_compat";
+        const baseUrl = ($("openaiBaseUrlInput")?.value || "").trim();
+        const qs = new URLSearchParams({ provider: prov });
+        if (prov === "openai_compat" && baseUrl) qs.set("base_url", baseUrl);
+        const { models } = await api(`/api/models?${qs.toString()}`);
         const sel = $("modelSelect");
         const prev = sel.value;
         sel.innerHTML = "";
@@ -1960,7 +2059,7 @@
           sel.appendChild(opt);
         }
         if (models.some((m) => m.id === prev)) sel.value = prev;
-        showToast(`Loaded ${models.length} Gemini models!`);
+        showToast(`Loaded ${models.length} models!`);
       } catch (err) {
         showToast(err.message, 3500);
       } finally {
@@ -1970,13 +2069,20 @@
 
     $("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const preset = $("providerPresetSelect")?.value || "gemini";
+      const aiProvider = preset === "gemini" ? "gemini" : "openai_compat";
+      const customModel = ($("customModelInput")?.value || "").trim();
       const updates = {
+        ai_provider: aiProvider,
+        openai_base_url: ($("openaiBaseUrlInput")?.value || "").trim(),
         agent_engine: $("engineSelect")?.value || "gemini_rest",
-        model: $("modelSelect").value,
+        model: customModel || $("modelSelect").value,
         opacity: Number($("opacityRange").value) / 100,
       };
       const keyVal = $("apiKeyInput").value.trim();
       if (keyVal) updates.gemini_api_key = keyVal;
+      const oaiKey = ($("openaiKeyInput")?.value || "").trim();
+      if (oaiKey) updates.openai_api_key = oaiKey;
       const sessVal = $("poesessidInput").value.trim();
       if (sessVal) updates.poesessid = sessVal;
 
@@ -1984,6 +2090,7 @@
       try {
         await api("/api/config", { method: "POST", body: updates });
         $("apiKeyInput").value = "";
+        if ($("openaiKeyInput")) $("openaiKeyInput").value = "";
         $("poesessidInput").value = "";
         await loadConfig();
         toast.textContent = "Settings saved!";
@@ -2453,7 +2560,7 @@
         else if (state.activeTab === "path") loadBuildPath(false);
         else if (state.activeTab === "chat" && state.chatMode === "mirror") refreshMirror(false);
       });
-      setChatMode(state.config?.has_gemini_api_key ? "gemini" : "mirror");
+      setChatMode(state.config?.is_dev_edition && !state.config?.has_ai_ready ? "mirror" : "gemini");
       const { notes } = await api("/api/notes");
       $("notesInput").value = notes || "";
       connectEvents();

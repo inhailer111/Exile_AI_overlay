@@ -17,9 +17,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from exile_ai.ai_providers import (
+    PROVIDER_PRESETS,
+    chat_with_active_provider,
+    list_provider_models,
+)
 from exile_ai.config import (
     ROOT_DIR,
     get_public_config,
+    is_dev_edition,
     load_build_path,
     load_config,
     read_notes,
@@ -63,6 +69,11 @@ from exile_ai.pob_local import (
 )
 from exile_ai.pob_tree import get_tree_geometry
 from exile_ai.poe_ninja import lookup_ninja_price
+from exile_ai.tools import (
+    clear_pending_proposal,
+    confirm_and_apply_proposal,
+    load_pending_proposal,
+)
 from exile_ai.trade_radar import (
     build_craft_guide,
     check_my_listings,
@@ -253,8 +264,9 @@ class ExileHandler(BaseHTTPRequestHandler):
 
         if path == "/api/config":
             pub = get_public_config()
-            pub["sdk_installed"] = sdk_is_installed()
+            pub["sdk_installed"] = sdk_is_installed() if pub.get("is_dev_edition") else False
             pub["hud_connected"] = has_connected_hud()
+            pub["provider_presets"] = PROVIDER_PRESETS
             self._send_json(HTTPStatus.OK, {"config": pub})
             return
 
@@ -269,6 +281,7 @@ class ExileHandler(BaseHTTPRequestHandler):
         if path == "/api/pob/status":
             builds = list_local_builds()[:20]
             sel_path = (qs.get("path") or [builds[0]["path"] if builds else ""])[0]
+            pending_prop = load_pending_proposal()
             active_summary = None
             if sel_path and Path(sel_path).is_file():
                 try:
@@ -278,6 +291,16 @@ class ExileHandler(BaseHTTPRequestHandler):
                     )
                     active_summary["path"] = sel_path
                     active_summary["file_name"] = Path(sel_path).stem
+                    # Overlay staged AI proposal diff onto tree & gear badges without touching disk
+                    if pending_prop and Path(pending_prop.get("build_path", "")).resolve() == Path(sel_path).resolve():
+                        pdiff = pending_prop.get("diff_nodes") or {}
+                        active_summary["diff_nodes"] = {
+                            "added": list(dict.fromkeys((active_summary.get("diff_nodes", {}).get("added") or []) + (pdiff.get("added") or []))),
+                            "removed": list(dict.fromkeys((active_summary.get("diff_nodes", {}).get("removed") or []) + (pdiff.get("removed") or []))),
+                        }
+                        active_summary["changed_slots"] = list(
+                            dict.fromkeys((active_summary.get("changed_slots") or []) + (pending_prop.get("changed_slots") or []))
+                        )
                 except Exception as exc:
                     active_summary = {"error": str(exc), "path": sel_path}
             self._send_json(
@@ -287,6 +310,7 @@ class ExileHandler(BaseHTTPRequestHandler):
                     "builds": builds,
                     "active_build": active_summary,
                     "changelog": load_pob_changelog(limit=20),
+                    "pending_proposal": pending_prop,
                 },
             )
             return
@@ -338,6 +362,9 @@ class ExileHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/antigravity-mirror":
+            if not is_dev_edition():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Developer Edition feature disabled in Public mode"})
+                return
             cid = (qs.get("conversation_id") or [None])[0]
             data = get_antigravity_mirror(conversation_id=cid, limit=60)
             data["listener_active"] = is_listener_active()
@@ -346,8 +373,10 @@ class ExileHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/models":
+            provider = (qs.get("provider") or [None])[0]
+            base_url = (qs.get("base_url") or [None])[0]
             try:
-                models = list_available_models()
+                models = list_provider_models(provider=provider, base_url=base_url)
                 self._send_json(HTTPStatus.OK, {"models": models})
             except GeminiError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), "models": []})
@@ -462,7 +491,25 @@ class ExileHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
 
+        if path == "/api/pob/proposal/apply":
+            try:
+                res = confirm_and_apply_proposal(body.get("proposal_id"))
+                broadcast_sse("pob_proposal", {"cleared": True, "applied": True})
+                self._send_json(HTTPStatus.OK, res)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        if path == "/api/pob/proposal/discard":
+            clear_pending_proposal()
+            broadcast_sse("pob_proposal", {"cleared": True, "applied": False})
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
         if path == "/api/pop-antigravity":
+            if not is_dev_edition():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Developer Edition feature disabled in Public mode"})
+                return
             script = ROOT_DIR / "scripts" / "toggle-antigravity-popup.sh"
             if script.is_file():
                 subprocess.Popen(
@@ -476,6 +523,9 @@ class ExileHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/antigravity-send":
+            if not is_dev_edition():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Developer Edition feature disabled in Public mode"})
+                return
             cfg = load_config()
             text = str(body.get("message") or "").strip()
             image_b64 = body.get("image_base64")
@@ -640,8 +690,11 @@ class ExileHandler(BaseHTTPRequestHandler):
                     )
                 on_tok = _push_delta
 
+            def _push_proposal(prop: dict[str, Any]) -> None:
+                broadcast_sse("pob_proposal", prop)
+
             try:
-                if cfg.get("agent_engine") == "antigravity_sdk" and not image_b64:
+                if is_dev_edition(cfg) and cfg.get("agent_engine") == "antigravity_sdk" and not image_b64:
                     ai_out = chat_with_antigravity_sdk(
                         history=history,
                         user_text=user_text,
@@ -649,7 +702,7 @@ class ExileHandler(BaseHTTPRequestHandler):
                         league=league,
                     )
                 else:
-                    ai_out = chat_with_gemini(
+                    ai_out = chat_with_active_provider(
                         history=history,
                         user_text=user_text,
                         image_base64=image_b64,
@@ -657,6 +710,7 @@ class ExileHandler(BaseHTTPRequestHandler):
                         game=game,
                         league=league,
                         on_token=on_tok,
+                        on_proposal=_push_proposal,
                     )
             except GeminiError as exc:
                 self._send_json(
@@ -797,8 +851,8 @@ class ExileHandler(BaseHTTPRequestHandler):
                     if fast_res.get("ok"):
                         event_payload["fast_result"] = fast_res
 
-                # Tier-3 fallback: auto-queue straight to Antigravity when listener is active
-                if auto_pc and img_b64 and is_listener_active() and not (fast_res and fast_res.get("ok")):
+                # Tier-3 fallback: auto-queue straight to Antigravity when in Dev Edition and listener is active
+                if auto_pc and img_b64 and is_dev_edition(cfg) and is_listener_active() and not (fast_res and fast_res.get("ok")):
                     bp_name = (load_build_path().get("pob_build") or "").strip()
                     char_clause = f" for {bp_name}" if bp_name else " for my active build"
                     entry = enqueue_overlay_message(
