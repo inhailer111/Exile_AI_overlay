@@ -242,6 +242,76 @@ body.edit-mode .resize-handle { display: block; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  cursor: pointer;
+}
+
+.w-head-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.w-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.w-body-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.min-toggle-btn {
+  border: 1px solid rgba(212, 175, 106, 0.3);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--gold-bright);
+  border-radius: 5px;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  line-height: 1;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.min-toggle-btn:hover {
+  background: rgba(212, 175, 106, 0.22);
+  border-color: var(--gold);
+}
+
+/* Individual Minimized Widget Pill State (frees click-through screen space!) */
+.exile-widget.w-minimized .w-body {
+  display: none !important;
+}
+.exile-widget.w-minimized .widget-inner {
+  padding: 6px 10px;
+  justify-content: center;
+}
+.exile-widget.w-minimized .resize-handle {
+  display: none !important;
+}
+.exile-widget[data-widget-id="control_dock"].w-minimized .dock-item {
+  display: none !important;
+}
+.exile-widget[data-widget-id="control_dock"].w-minimized .w-dock-inner {
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 8px;
+}
+.dock-btn.minimized {
+  border-color: rgba(212, 175, 106, 0.28);
+  border-style: dashed;
+  color: var(--gold);
 }
 
 .w-title {

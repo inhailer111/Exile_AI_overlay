@@ -47,6 +47,7 @@ class TestOverlayLayouts(unittest.TestCase):
                                 "widgets": {
                                     "price_check": {
                                         "visible": True,
+                                        "minimized": True,
                                         "anchor": "invalid-anchor",
                                         "x": 40,
                                         "y": 48,
@@ -64,6 +65,7 @@ class TestOverlayLayouts(unittest.TestCase):
                 self.assertFalse(updated["snap_enabled"])
                 self.assertEqual(updated["grid_size"], 16)
                 pc = updated["presets"]["hideout"]["widgets"]["price_check"]
+                self.assertTrue(pc["minimized"])
                 self.assertEqual(pc["anchor"], "top-right")  # restored valid fallback anchor
                 self.assertEqual(pc["w"], 1400)  # clamped max width
                 self.assertEqual(pc["h"], 52)  # clamped min height
@@ -71,9 +73,10 @@ class TestOverlayLayouts(unittest.TestCase):
                 self.assertEqual(pc["scale"], 1.35)
                 self.assertTrue(lfile.is_file())
 
-                # Reset hideout preset restores defaults
+                # Reset hideout preset restores defaults (including minimized=False)
                 reset_state = layouts_mod.reset_preset("hideout")
                 self.assertEqual(reset_state["presets"]["hideout"]["widgets"]["price_check"]["w"], 376)
+                self.assertFalse(reset_state["presets"]["hideout"]["widgets"]["price_check"]["minimized"])
 
     def test_http_serves_overlay_page_and_layouts_endpoint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -93,6 +96,8 @@ class TestOverlayLayouts(unittest.TestCase):
                         html = r.read().decode("utf-8")
                     self.assertIn("EDIT MODE", html)
                     self.assertIn("/widgets.js", html)
+                    for wid in layouts_mod.WIDGET_IDS:
+                        self.assertIn(f'data-min-widget="{wid}"', html)
 
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/layouts", timeout=5) as r:
                         data = json.loads(r.read().decode("utf-8"))

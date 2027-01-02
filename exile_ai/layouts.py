@@ -245,12 +245,16 @@ DEFAULT_PRESETS: dict[str, dict[str, Any]] = {
 
 
 def default_layouts_state() -> dict[str, Any]:
+    presets = copy.deepcopy(DEFAULT_PRESETS)
+    for pval in presets.values():
+        for wcfg in (pval.get("widgets") or {}).values():
+            wcfg.setdefault("minimized", False)
     return {
         "version": 1,
         "active_preset": "mapping",
         "snap_enabled": True,
         "grid_size": 8,
-        "presets": copy.deepcopy(DEFAULT_PRESETS),
+        "presets": presets,
     }
 
 
@@ -269,6 +273,7 @@ def _sanitize_widget(raw: Any, fallback: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "visible": bool(raw.get("visible", fallback.get("visible", True))),
+        "minimized": bool(raw.get("minimized", fallback.get("minimized", False))),
         "anchor": anchor,
         "x": int(round(_num(raw.get("x", fallback["x"]), -2000, 4000, fallback["x"]))),
         "y": int(round(_num(raw.get("y", fallback["y"]), -2000, 4000, fallback["y"]))),
@@ -353,12 +358,13 @@ def save_layouts(payload: dict[str, Any]) -> dict[str, Any]:
 
 def reset_preset(preset_id: str | None = None) -> dict[str, Any]:
     """Reset one preset (or all presets if None) back to factory defaults."""
+    defaults = default_layouts_state()
     current = load_layouts()
-    if preset_id and preset_id in DEFAULT_PRESETS:
-        current["presets"][preset_id] = copy.deepcopy(DEFAULT_PRESETS[preset_id])
+    if preset_id and preset_id in defaults["presets"]:
+        current["presets"][preset_id] = copy.deepcopy(defaults["presets"][preset_id])
         current["active_preset"] = preset_id
     else:
-        current = default_layouts_state()
+        current = defaults
     ensure_dirs()
     LAYOUTS_FILE.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
     return current

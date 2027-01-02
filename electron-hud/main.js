@@ -40,7 +40,7 @@ if (!gotLock) {
 
 let mainWin = null;
 let overlayWin = null;
-let overlayMode = "classic"; // "classic" | "modular"
+let overlayMode = "modular"; // "modular" (WoW-style click-through HUD) | "classic"
 let views = {};
 let activeTab = "exile";
 let tradeLoaded = false;
@@ -174,6 +174,14 @@ function toggleCollapse() {
 }
 
 function forceShow() {
+  if (overlayMode === "modular") {
+    const ov = createOverlayWindow();
+    if (ov && !ov.isDestroyed()) {
+      ov.showInactive();
+      ov.setAlwaysOnTop(true, "screen-saver");
+    }
+    return;
+  }
   if (!mainWin || mainWin.isDestroyed()) return;
   if (mainWin.isMinimized()) mainWin.restore();
   mainWin.show();
@@ -186,6 +194,17 @@ function toggleVisibility() {
   const now = Date.now();
   if (now - lastToggleMs < 220) return;
   lastToggleMs = now;
+  if (overlayMode === "modular") {
+    const ov = createOverlayWindow();
+    if (!ov || ov.isDestroyed()) return;
+    if (ov.isVisible()) {
+      ov.hide();
+    } else {
+      ov.showInactive();
+      ov.setAlwaysOnTop(true, "screen-saver");
+    }
+    return;
+  }
   if (!mainWin || mainWin.isDestroyed()) return;
   if (mainWin.isVisible() && mainWin.isFocused()) {
     mainWin.hide();
@@ -291,6 +310,7 @@ function createWindow() {
     minWidth: 360,
     minHeight: 420,
     frame: false,
+    show: false,
     alwaysOnTop: true,
     backgroundColor: "#0b0d12",
     skipTaskbar: false,
@@ -549,6 +569,30 @@ function loadAndRegisterSavedHotkeys() {
   });
 }
 
+function applyStartupOverlayMode() {
+  const req = http.get(`${BASE_URL}/api/layouts`, (res) => {
+    let raw = "";
+    res.setEncoding("utf8");
+    res.on("data", (chunk) => { raw += chunk; });
+    res.on("end", () => {
+      try {
+        const parsed = JSON.parse(raw);
+        const layouts = parsed.layouts || {};
+        const ap = layouts.active_preset || "mapping";
+        const mode = layouts.presets?.[ap]?.mode === "classic" ? "classic" : "modular";
+        setOverlayMode(mode);
+      } catch (_) {
+        setOverlayMode("modular");
+      }
+    });
+  });
+  req.on("error", () => setOverlayMode("modular"));
+  req.setTimeout(2500, () => {
+    req.destroy();
+    setOverlayMode("modular");
+  });
+}
+
 app.on("second-instance", () => forceShow());
 
 app.whenReady().then(() => {
@@ -556,6 +600,7 @@ app.whenReady().then(() => {
   createWindow();
   connectHudBridge();
   loadAndRegisterSavedHotkeys();
+  applyStartupOverlayMode();
 });
 
 process.on("SIGUSR1", toggleVisibility);
