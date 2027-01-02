@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Exile AI — Modular Overlay</title>
+  <title>Exile AI — Modular WoW-Style Overlay</title>
   <link rel="stylesheet" href="/overlay.css" />
 </head>
 <body>
@@ -20,6 +20,7 @@
       <select id="presetSelect" title="Switch overlay layout preset"></select>
     </label>
     <button type="button" id="snapToggleBtn" class="tb-btn active">Snap: On (8px)</button>
+    <button type="button" id="expandAllBtn" class="tb-btn" title="Expand all minimized widgets">⊞ Expand All</button>
     <button type="button" id="exportImportBtn" class="tb-btn" title="Export or Import layout JSON">Share</button>
     <button type="button" id="resetLayoutBtn" class="tb-btn">Reset</button>
     <button type="button" id="saveLockBtn" class="tb-btn primary">Save &amp; Lock</button>
@@ -31,20 +32,25 @@
       <span class="drag-grip">⋮⋮</span>
       <span class="drag-title">Build Path</span>
       <span class="drag-anchor"></span>
-      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+      <button type="button" class="vis-toggle-btn" title="Show / hide widget in Gameplay Mode">👁</button>
     </div>
     <div class="widget-inner">
-      <div class="w-head">
+      <div class="w-head" title="Double-click header to minimize / expand">
         <span class="w-title">✦ Build Path</span>
-        <span id="wBpStage" class="w-pill">Stage</span>
+        <div class="w-head-right">
+          <span id="wBpStage" class="w-pill">0%</span>
+          <button type="button" class="min-toggle-btn" data-min-widget="build_path" title="Minimize / Expand Build Path">—</button>
+        </div>
       </div>
-      <div class="w-bp-progress">
-        <div class="w-bp-bar"><div id="wBpFill" class="w-bp-fill" style="width:0%"></div></div>
-        <span id="wBpPct" class="w-bp-pct">0%</span>
-      </div>
-      <div class="w-bp-next">
-        <span class="w-muted">Next Upgrade:</span>
-        <span id="wBpNextTitle" class="w-next-pill">Sync PoB or add steps in Path tab</span>
+      <div class="w-body">
+        <div class="w-bp-progress">
+          <div class="w-bp-bar"><div id="wBpFill" class="w-bp-fill" style="width:0%"></div></div>
+          <span id="wBpPct" class="w-bp-pct">0%</span>
+        </div>
+        <div class="w-bp-next">
+          <span class="w-muted">Next Upgrade:</span>
+          <span id="wBpNextTitle" class="w-next-pill">Sync PoB or add steps in Path tab</span>
+        </div>
       </div>
     </div>
     <div class="resize-handle se" data-dir="se"></div>
@@ -59,24 +65,29 @@
       <span class="drag-grip">⋮⋮</span>
       <span class="drag-title">PoB Diff Mini-View</span>
       <span class="drag-anchor"></span>
-      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+      <button type="button" class="vis-toggle-btn" title="Show / hide widget in Gameplay Mode">👁</button>
     </div>
     <div class="widget-inner">
-      <div class="w-head">
-        <span class="w-title">◈ PoB Diff Mini-View</span>
-        <span id="wPobStatPill" class="w-pill green">Ready</span>
+      <div class="w-head" title="Double-click header to minimize / expand">
+        <span class="w-title">◈ PoB Diff</span>
+        <div class="w-head-right">
+          <span id="wPobStatPill" class="w-pill green">Ready</span>
+          <button type="button" class="min-toggle-btn" data-min-widget="pob_diff" title="Minimize / Expand PoB Diff">—</button>
+        </div>
       </div>
-      <canvas id="wPobCanvas" class="w-pob-canvas" width="320" height="146"></canvas>
-      <div class="w-pob-legend">
-        <span><i class="dot gold"></i>Allocated</span>
-        <span><i class="dot green"></i>Added</span>
-        <span><i class="dot red"></i>Removed</span>
-      </div>
-      <div id="wPobPropBar" class="w-prop-bar hidden">
-        <span id="wPobPropLabel" class="w-prop-text">Pending AI Edit</span>
-        <div class="w-prop-btns">
-          <button type="button" id="wPobApplyBtn" class="mini-btn emerald">Apply</button>
-          <button type="button" id="wPobDiscardBtn" class="mini-btn">✕</button>
+      <div class="w-body w-body-col">
+        <canvas id="wPobCanvas" class="w-pob-canvas" width="320" height="146"></canvas>
+        <div class="w-pob-legend">
+          <span><i class="dot gold"></i>Allocated</span>
+          <span><i class="dot green"></i>Added</span>
+          <span><i class="dot red"></i>Removed</span>
+        </div>
+        <div id="wPobPropBar" class="w-prop-bar hidden">
+          <span id="wPobPropLabel" class="w-prop-text">Pending AI Edit</span>
+          <div class="w-prop-btns">
+            <button type="button" id="wPobApplyBtn" class="mini-btn emerald">Apply</button>
+            <button type="button" id="wPobDiscardBtn" class="mini-btn">✕</button>
+          </div>
         </div>
       </div>
     </div>
@@ -92,15 +103,21 @@
       <span class="drag-grip">⋮⋮</span>
       <span class="drag-title">Trade Radar</span>
       <span class="drag-anchor"></span>
-      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+      <button type="button" class="vis-toggle-btn" title="Show / hide widget in Gameplay Mode">👁</button>
     </div>
     <div class="widget-inner">
-      <div class="w-head">
-        <span class="w-title">⚡ Trade Radar Spotlight</span>
-        <button type="button" id="wRadarSyncBtn" class="mini-btn gold" title="Sync live Arbitrage prices">↻</button>
+      <div class="w-head" title="Double-click header to minimize / expand">
+        <span class="w-title">⚡ Trade Radar</span>
+        <div class="w-head-right">
+          <span id="wRadarTopPill" class="w-pill green hidden"></span>
+          <button type="button" id="wRadarSyncBtn" class="mini-btn gold" title="Sync live Arbitrage prices">↻</button>
+          <button type="button" class="min-toggle-btn" data-min-widget="trade_radar" title="Minimize / Expand Trade Radar">—</button>
+        </div>
       </div>
-      <div id="wRadarList" class="w-radar-list">
-        <div class="w-muted">Click ↻ to load top live plays…</div>
+      <div class="w-body w-body-col">
+        <div id="wRadarList" class="w-radar-list">
+          <div class="w-muted">Click ↻ to load top live plays…</div>
+        </div>
       </div>
     </div>
     <div class="resize-handle se" data-dir="se"></div>
@@ -115,14 +132,18 @@
       <span class="drag-grip">⋮⋮</span>
       <span class="drag-title">F8 Price Check</span>
       <span class="drag-anchor"></span>
-      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+      <button type="button" class="vis-toggle-btn" title="Show / hide widget in Gameplay Mode">👁</button>
     </div>
     <div class="widget-inner">
-      <div class="w-head">
+      <div class="w-head" title="Double-click header to minimize / expand">
         <span class="w-title"><span class="kbd">F8</span> Price Check</span>
-        <button type="button" id="wTriggerPcBtn" class="mini-btn emerald">Exile AI</button>
+        <div class="w-head-right">
+          <span id="wPcMiniPill" class="w-pill green">READY</span>
+          <button type="button" id="wTriggerPcBtn" class="mini-btn emerald" title="Snap tooltip now">Snap</button>
+          <button type="button" class="min-toggle-btn" data-min-widget="price_check" title="Minimize / Expand Price Check">—</button>
+        </div>
       </div>
-      <div id="wPcBody" class="w-pc-body">
+      <div id="wPcBody" class="w-body w-pc-body">
         <div class="w-pc-header">
           <div class="w-pc-name">Hover any item &amp; press F8</div>
           <div class="w-pc-base">GFN Zero-Copy-Paste Price Check</div>
@@ -153,20 +174,25 @@
       <span class="drag-grip">⋮⋮</span>
       <span class="drag-title">AI Chat</span>
       <span class="drag-anchor"></span>
-      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+      <button type="button" class="vis-toggle-btn" title="Show / hide widget in Gameplay Mode">👁</button>
     </div>
     <div class="widget-inner w-chat-inner">
-      <div class="w-head">
+      <div class="w-head" title="Double-click header to minimize / expand">
         <span class="w-title">◈ AI Chat</span>
-        <span id="wChatModel" class="w-pill">Assistant</span>
+        <div class="w-head-right">
+          <span id="wChatModel" class="w-pill">Assistant</span>
+          <button type="button" class="min-toggle-btn" data-min-widget="ai_chat" title="Minimize / Expand AI Chat">—</button>
+        </div>
       </div>
-      <div id="wChatMsgs" class="w-chat-msgs">
-        <div class="w-msg assistant">Ask about crafts, bosses, PoB upgrades, or trade searches.</div>
+      <div class="w-body w-body-col">
+        <div id="wChatMsgs" class="w-chat-msgs">
+          <div class="w-msg assistant">Ask about crafts, bosses, PoB upgrades, or trade searches.</div>
+        </div>
+        <form id="wChatForm" class="w-chat-form">
+          <input id="wChatInput" type="text" placeholder="Ask Exile AI…" autocomplete="off" />
+          <button type="submit" id="wChatSendBtn" class="mini-btn gold">➤</button>
+        </form>
       </div>
-      <form id="wChatForm" class="w-chat-form">
-        <input id="wChatInput" type="text" placeholder="Ask Exile AI…" autocomplete="off" />
-        <button type="submit" id="wChatSendBtn" class="mini-btn gold">➤</button>
-      </form>
     </div>
     <div class="resize-handle se" data-dir="se"></div>
     <div class="resize-handle sw" data-dir="sw"></div>
@@ -180,19 +206,23 @@
       <span class="drag-grip">⋮⋮</span>
       <span class="drag-title">Control Dock</span>
       <span class="drag-anchor"></span>
-      <button type="button" class="vis-toggle-btn" title="Toggle visibility in Gameplay Mode">👁</button>
+      <button type="button" class="vis-toggle-btn" title="Show / hide widget in Gameplay Mode">👁</button>
     </div>
     <div class="widget-inner w-dock-inner">
-      <button type="button" class="dock-btn" data-toggle-widget="ai_chat" title="Toggle AI Chat">💬<span>Chat</span></button>
-      <button type="button" class="dock-btn" data-toggle-widget="pob_diff" title="Toggle PoB Diff">◈<span>PoB</span></button>
-      <button type="button" class="dock-btn" id="dockTradeBtn" title="Open PoE Trade">⚖<span>Trade</span></button>
-      <button type="button" class="dock-btn" data-toggle-widget="trade_radar" title="Toggle Trade Radar">⚡<span>Radar</span></button>
-      <button type="button" class="dock-btn" id="dockClassicBtn" title="Switch to Classic Compact Window">◫<span>Classic</span></button>
-      <div class="dock-sep"></div>
+      <button type="button" class="dock-btn dock-item" data-toggle-widget="build_path" title="Toggle / Expand Build Path">✦<span>Path</span></button>
+      <button type="button" class="dock-btn dock-item" data-toggle-widget="price_check" title="Toggle / Expand Price Check">🏷<span>Price</span></button>
+      <button type="button" class="dock-btn dock-item" data-toggle-widget="ai_chat" title="Toggle / Expand AI Chat">💬<span>Chat</span></button>
+      <button type="button" class="dock-btn dock-item" data-toggle-widget="pob_diff" title="Toggle / Expand PoB Diff">◈<span>PoB</span></button>
+      <button type="button" class="dock-btn dock-item" data-toggle-widget="trade_radar" title="Toggle / Expand Trade Radar">⚡<span>Radar</span></button>
+      <button type="button" class="dock-btn dock-item" id="dockTradeBtn" title="Open PoE Trade">⚖<span>Trade</span></button>
+      <button type="button" class="dock-btn dock-item" id="dockMinAllBtn" title="Minimize / Expand all split widgets">⊟<span id="dockMinAllLbl">Min All</span></button>
+      <button type="button" class="dock-btn dock-item" id="dockClassicBtn" title="Switch to Classic Compact Window">◫<span>Classic</span></button>
+      <div class="dock-sep dock-item"></div>
       <button type="button" class="dock-lock-btn" id="dockLockBtn" title="Toggle WoW Edit Mode (F11)">
         <span id="dockLockIcon">🔒</span>
-        <span class="dock-lock-text"><strong id="dockLockLabel">Locked</strong><small>(Click-Through)</small></span>
+        <span class="dock-lock-text"><strong id="dockLockLabel">Locked</strong><small>(F11 Edit)</small></span>
       </button>
+      <button type="button" class="min-toggle-btn" data-min-widget="control_dock" title="Collapse / Expand Control Dock">—</button>
     </div>
     <div class="resize-handle se" data-dir="se"></div>
     <div class="resize-handle sw" data-dir="sw"></div>

@@ -69,11 +69,15 @@
     return state.layouts.presets?.[pid] || state.layouts.presets?.mapping || null;
   }
 
-  function widgetRectFromConfig(cfg) {
+  function widgetRectFromConfig(cfg, wid = "") {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const w = Math.min(cfg.w || 320, vw - 16);
-    const h = Math.min(cfg.h || 160, vh - 16);
+    const isMin = Boolean(cfg.minimized);
+    const minBarH = state.editMode ? 62 : 36;
+    const baseW = isMin && wid === "control_dock" ? 156 : (cfg.w || 320);
+    const baseH = isMin ? (wid === "control_dock" ? (state.editMode ? 72 : 44) : minBarH) : (cfg.h || 160);
+    const w = Math.min(baseW, vw - 16);
+    const h = Math.min(baseH, vh - 16);
     let left = cfg.x || 24;
     let top = cfg.y || 24;
     switch (cfg.anchor) {
@@ -139,16 +143,28 @@
       y = Math.max(0, Math.round(top));
     }
 
+    const isMin = Boolean(prevCfg.minimized);
     return {
       visible: prevCfg.visible !== false,
+      minimized: isMin,
       anchor,
       x,
       y,
-      w: Math.round(w),
-      h: Math.round(h),
+      // Preserve saved expanded size if dragged while minimized!
+      w: isMin ? (prevCfg.w || Math.round(w)) : Math.round(w),
+      h: isMin ? (prevCfg.h || Math.round(h)) : Math.round(h),
       opacity: prevCfg.opacity ?? 0.94,
       scale: prevCfg.scale ?? 1.0,
     };
+  }
+
+  function toggleWidgetMinimized(wid, forceState = null) {
+    const preset = getActivePresetObj();
+    const cfg = preset?.widgets?.[wid];
+    if (!cfg) return;
+    cfg.minimized = forceState === null ? !cfg.minimized : Boolean(forceState);
+    applyLayoutToDom();
+    persistLayouts();
   }
 
   function applyLayoutToDom() {
@@ -159,30 +175,49 @@
       return;
     }
 
+    let visibleSplitCount = 0;
+    let minimizedSplitCount = 0;
+
     document.querySelectorAll(".exile-widget").forEach((el) => {
       const wid = el.dataset.widgetId;
       const cfg = preset.widgets?.[wid];
       if (!cfg) return;
-      const rect = widgetRectFromConfig(cfg);
+      const isMin = Boolean(cfg.minimized);
+      const rect = widgetRectFromConfig(cfg, wid);
       el.style.left = `${rect.left}px`;
       el.style.top = `${rect.top}px`;
       el.style.width = `${rect.w}px`;
       el.style.height = `${rect.h}px`;
       el.style.opacity = String(cfg.opacity ?? 0.94);
       el.classList.toggle("w-hidden", !cfg.visible);
+      el.classList.toggle("w-minimized", isMin);
       const anc = el.querySelector(".drag-anchor");
       if (anc) anc.textContent = `${cfg.anchor} (${cfg.x}, ${cfg.y})`;
       const visBtn = el.querySelector(".vis-toggle-btn");
       if (visBtn) visBtn.textContent = cfg.visible ? "👁" : "⊘";
+      const minBtn = el.querySelector(".min-toggle-btn");
+      if (minBtn) {
+        minBtn.textContent = isMin ? "▢" : "—";
+        minBtn.title = isMin ? `Expand ${el.dataset.label || wid}` : `Minimize ${el.dataset.label || wid}`;
+      }
+      if (wid !== "control_dock" && cfg.visible) {
+        visibleSplitCount += 1;
+        if (isMin) minimizedSplitCount += 1;
+      }
     });
 
-    // Update dock active pills
+    // Update dock active/minimized pills
     document.querySelectorAll("[data-toggle-widget]").forEach((btn) => {
       const wid = btn.dataset.toggleWidget;
-      btn.classList.toggle("active", Boolean(preset.widgets?.[wid]?.visible));
+      const cfg = preset.widgets?.[wid];
+      btn.classList.toggle("active", Boolean(cfg?.visible && !cfg?.minimized));
+      btn.classList.toggle("minimized", Boolean(cfg?.visible && cfg?.minimized));
     });
 
-    // Redraw mini passive tree after resize
+    const allMin = visibleSplitCount > 0 && minimizedSplitCount === visibleSplitCount;
+    if ($("dockMinAllLbl")) $("dockMinAllLbl").textContent = allMin ? "Exp All" : "Min All";
+
+    // Redraw mini passive tree after resize / expand
     drawMiniTree();
   }
 
@@ -213,6 +248,7 @@
       $("snapLineV").classList.add("hidden");
       $("snapLineH").classList.add("hidden");
     }
+    applyLayoutToDom();
     syncClickThrough();
   }
 
@@ -404,7 +440,8 @@
       const steps = bp.steps || [];
       const done = steps.filter((s) => s.done).length;
       const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
-      $("wBpStage").textContent = (bp.stage || "Active").split("—")[0].trim().slice(0, 22);
+      const stg = (bp.stage || "Active").split("—")[0].trim().slice(0, 16);
+      $("wBpStage").textContent = `${stg} · ${pct}%`;
       $("wBpFill").style.width = `${pct}%`;
       $("wBpPct").textContent = `${pct}%`;
       const next = steps.find((s) => !s.done);
@@ -525,9 +562,15 @@
       const league = state.config?.league || "Standard";
       const data = await api(`/api/radar/scan?league=${encodeURIComponent(league)}&method=arbitrage&limit=6&refresh=${force ? "1" : "0"}`);
       const rows = (data.top3 || []).slice(0, 4);
+      const topPill = $("wRadarTopPill");
       if (!rows.length) {
+        if (topPill) topPill.classList.add("hidden");
         list.innerHTML = `<div class="w-muted">No active Arbitrage plays in ${escapeHtml(league)}</div>`;
       } else {
+        if (topPill) {
+          topPill.textContent = `+${Math.round(rows[0].profit || 0)}c`;
+          topPill.classList.remove("hidden");
+        }
         list.innerHTML = rows
           .map(
             (r) => `
@@ -561,7 +604,18 @@
       .join("") || `<div class="w-muted">Read via ${escapeHtml(fr.engine || "OCR")}</div>`;
     $("wPcNinja").textContent = ninjaTop ? `${ninjaTop.chaos}c${ninjaTop.divine ? ` (${ninjaTop.divine} div)` : ""}` : "—";
     $("wPcTrade").textContent = tr?.summary ? `${tr.summary.min}–${tr.summary.median} ${tr.summary.currency}` : "—";
-    $("wPcVerdict").textContent = ninjaTop && ninjaTop.chaos >= 30 ? "KEEP / SELL" : "CHECK ROLLS";
+    const verdict = ninjaTop && ninjaTop.chaos >= 30 ? "KEEP / SELL" : "CHECK ROLLS";
+    $("wPcVerdict").textContent = verdict;
+    if ($("wPcMiniPill")) {
+      $("wPcMiniPill").textContent = ninjaTop ? `${ninjaTop.chaos}c · ${verdict}` : verdict;
+    }
+    // Auto-expand Price Check widget when a fresh F8 scan lands
+    const preset = getActivePresetObj();
+    if (preset?.widgets?.price_check) {
+      preset.widgets.price_check.visible = true;
+      preset.widgets.price_check.minimized = false;
+      applyLayoutToDom();
+    }
     if (tr?.trade_url) {
       $("wPcLink").href = tr.trade_url;
       $("wPcLink").classList.remove("hidden");
@@ -657,12 +711,57 @@
       }
     });
 
+    // Individual minimize / expand buttons + double-click on any widget header
+    document.querySelectorAll("[data-min-widget]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        toggleWidgetMinimized(btn.dataset.minWidget);
+      });
+    });
+    document.querySelectorAll(".exile-widget .w-head").forEach((hdr) => {
+      hdr.addEventListener("dblclick", (ev) => {
+        if (ev.target.closest("button")) return;
+        const wid = hdr.closest(".exile-widget")?.dataset?.widgetId;
+        if (wid) toggleWidgetMinimized(wid);
+      });
+    });
+
+    $("dockMinAllBtn")?.addEventListener("click", () => {
+      const preset = getActivePresetObj();
+      if (!preset?.widgets) return;
+      const splitIds = Object.keys(preset.widgets).filter((id) => id !== "control_dock" && preset.widgets[id].visible);
+      const shouldExpand = splitIds.length > 0 && splitIds.every((id) => preset.widgets[id].minimized);
+      for (const id of splitIds) {
+        preset.widgets[id].minimized = !shouldExpand;
+      }
+      applyLayoutToDom();
+      persistLayouts(shouldExpand ? "Expanded all widgets" : "Minimized all widgets");
+    });
+
+    $("expandAllBtn")?.addEventListener("click", () => {
+      const preset = getActivePresetObj();
+      if (!preset?.widgets) return;
+      for (const id of Object.keys(preset.widgets)) {
+        preset.widgets[id].minimized = false;
+      }
+      applyLayoutToDom();
+      persistLayouts("Expanded all widgets");
+    });
+
     document.querySelectorAll("[data-toggle-widget]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const wid = btn.dataset.toggleWidget;
         const preset = getActivePresetObj();
-        if (!preset?.widgets?.[wid]) return;
-        preset.widgets[wid].visible = !preset.widgets[wid].visible;
+        const cfg = preset?.widgets?.[wid];
+        if (!cfg) return;
+        if (!cfg.visible) {
+          cfg.visible = true;
+          cfg.minimized = false;
+        } else if (cfg.minimized) {
+          cfg.minimized = false;
+        } else {
+          cfg.minimized = true;
+        }
         applyLayoutToDom();
         persistLayouts();
       });
